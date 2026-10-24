@@ -72,16 +72,30 @@ function renderProfiles() {
     renderChoices();
 }
 
+async function persistSelections() {
+    const count = $("count") ? $("count").value : "1";
+    await chrome.storage.local.set({
+        pilgrimCount: count,
+        selectedProfiles
+    });
+}
+
 function renderChoices() {
     const wrap = $("profileChoices");
     wrap.replaceChildren();
-    const count = Number($("count").value);
+    const count = Number($("count").value) || 1;
     if (!profiles.length) {
-        wrap.textContent = "Save at least one profile above to assign pilgrims.";
+        wrap.textContent = "Save at least one profile below to assign pilgrims.";
         return;
     }
     for (let i = 0; i < count; i++) {
-        const label = document.createElement("label");
+        const rowBox = document.createElement("div");
+        rowBox.className = "pilgrim-row-box";
+
+        const tag = document.createElement("span");
+        tag.className = "pilgrim-row-tag";
+        tag.textContent = `Pilgrim ${i + 1}:`;
+
         const select = document.createElement("select");
         select.dataset.row = String(i);
         profiles.forEach(p => {
@@ -90,7 +104,8 @@ function renderChoices() {
             o.textContent = `${p.name || "Unnamed"} (${p.age ? `${p.age}y` : "?"}, ${p.gender || "M"}, ${p.defaultId || "ID"})`;
             select.append(o);
         });
-        // Default assignment: i-th profile if exists, else first profile
+
+        // Restore saved assignment if valid, else i-th profile or first profile
         const existingVal = selectedProfiles[i];
         if (existingVal && profiles.some(p => p.id === existingVal)) {
             select.value = existingVal;
@@ -98,16 +113,25 @@ function renderChoices() {
             select.value = profiles[i]?.id || profiles[0].id;
         }
         selectedProfiles[i] = select.value;
-        label.append(document.createTextNode(`Pilgrim ${i + 1}: `), select);
-        wrap.append(label);
+
         select.addEventListener("change", () => {
             selectedProfiles[i] = select.value;
+            persistSelections();
         });
+
+        rowBox.append(tag, select);
+        wrap.append(rowBox);
     }
 }
 
 async function persist() {
-    await chrome.storage.local.set({ profiles });
+    const count = $("count") ? $("count").value : "1";
+    await chrome.storage.local.set({
+        profiles,
+        selectedId,
+        pilgrimCount: count,
+        selectedProfiles
+    });
 }
 
 function setStatus(text, type = "normal") {
@@ -178,11 +202,35 @@ async function ensureContentScript(tabId) {
     }
 }
 
+async function getTtdTab() {
+    try {
+        // 1. Active tab in current window
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (activeTab && checkTtdUrl(activeTab.url || activeTab.pendingUrl).isTtd) {
+            return activeTab;
+        }
+
+        // 2. Active tab across all windows (useful when extension is in a standalone window)
+        const allActive = await chrome.tabs.query({ active: true });
+        const ttdActive = allActive.find(t => checkTtdUrl(t.url || t.pendingUrl).isTtd);
+        if (ttdActive) return ttdActive;
+
+        // 3. Any tab on TTD website
+        const allTtd = await chrome.tabs.query({ url: "https://ttdevasthanams.ap.gov.in/*" });
+        if (allTtd && allTtd.length > 0) {
+            return allTtd[0];
+        }
+        return activeTab || null;
+    } catch {
+        return null;
+    }
+}
+
 async function checkTabStatus() {
     try {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        const tab = await getTtdTab();
         if (!tab) {
-            setStatus("No active Chrome tab detected.", "warn");
+            setStatus("No active Chrome tab detected. Open ttdevasthanams.ap.gov.in to autofill.", "warn");
             return null;
         }
         const urlCheck = checkTtdUrl(tab.url || tab.pendingUrl);
@@ -349,7 +397,10 @@ $("save").addEventListener("click", async () => {
     }
 });
 
-$("count").addEventListener("change", renderChoices);
+$("count").addEventListener("change", () => {
+    renderChoices();
+    persistSelections();
+});
 
 $("exportBtn").addEventListener("click", () => {
     if (!profiles.length) {
@@ -935,9 +986,9 @@ async function executeAutofill() {
 
     setStatus("Checking TTD page and preparing autofill...", "normal");
 
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab = await getTtdTab();
     if (!tab) {
-        setStatus("No active tab found.", "err");
+        setStatus("No active TTD tab found. Open ttdevasthanams.ap.gov.in/pilgrim-details, then try again.", "err");
         return;
     }
 
@@ -1018,11 +1069,54 @@ $("copyFallbackBtn").addEventListener("click", () => {
     copySelectedProfilesToClipboard(rows.length ? rows : profiles);
 });
 
+$("popoutBtn")?.addEventListener("click", async () => {
+    const isWindow = new URLSearchParams(window.location.search).get("mode") === "window";
+    if (isWindow) {
+        return;
+    }
+    await chrome.windows.create({
+        url: chrome.runtime.getURL("popup.html?mode=window"),
+        type: "popup",
+        width: 440,
+        height: 720,
+        top: 80,
+        left: 80
+    });
+    window.close();
+});
+
 // Init
 (async () => {
-    const data = await chrome.storage.local.get("profiles");
+    // Check if running in standalone popout window mode
+    const isWindow = new URLSearchParams(window.location.search).get("mode") === "window";
+    if (isWindow) {
+        document.body.classList.add("window-mode");
+        const popBtn = $("popoutBtn");
+        if (popBtn) {
+            popBtn.innerHTML = `
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              <span>Pinned</span>`;
+            popBtn.title = "Running in persistent window mode. This window stays open when clicking on the page.";
+            popBtn.style.background = "#e0e7ff";
+            popBtn.style.color = "#3730a3";
+            popBtn.style.borderColor = "#c7d2fe";
+        }
+    }
+
+    const data = await chrome.storage.local.get(["profiles", "pilgrimCount", "selectedProfiles", "selectedId"]);
     profiles = (data.profiles || []).map(p => ({ ...blank(), ...p, id: p.id || crypto.randomUUID() }));
-    selectedId = profiles[0]?.id || "";
+
+    if (data.pilgrimCount && $("count")) {
+        $("count").value = String(data.pilgrimCount);
+    }
+    if (Array.isArray(data.selectedProfiles)) {
+        selectedProfiles = data.selectedProfiles;
+    }
+
+    selectedId = data.selectedId && profiles.some(p => p.id === data.selectedId)
+        ? data.selectedId
+        : (profiles[0]?.id || "");
+
     renderProfiles();
     await checkTabStatus();
 })();
