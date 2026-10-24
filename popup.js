@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 const keys = ["name", "age", "gender", "defaultId", "idNumber", "email", "city", "state", "country", "pincode"];
+const norm = s => String(s || "").replace(/\*/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 let profiles = [], selectedId = "", selectedProfiles = [];
 
 const blank = () => ({
@@ -444,14 +445,27 @@ async function fillTtdFormInMainWorld(profiles) {
     }
 
     function findDropdownInfo(el, fieldType, rowIndex) {
+        const checkProps = (props) => {
+            if (!props) return null;
+            const list = Array.isArray(props.list) ? props.list :
+                Array.isArray(props.options) ? props.options :
+                Array.isArray(props.items) ? props.items : null;
+            const callback = typeof props.selectedItem === "function" ? props.selectedItem :
+                typeof props.onSelect === "function" ? props.onSelect :
+                typeof props.onChange === "function" ? props.onChange :
+                typeof props.handleSelect === "function" ? props.handleSelect : null;
+            if (list && callback) return { list, callback };
+            return null;
+        };
+
         if (el) {
             let node = el;
             while (node && node !== document.body) {
                 let curr = getFiber(node);
                 while (curr) {
-                    const props = curr.memoizedProps;
-                    if (props && Array.isArray(props.list) && typeof props.selectedItem === "function") {
-                        return { el: node, props, fiber: curr };
+                    const dropdownProps = checkProps(curr.memoizedProps);
+                    if (dropdownProps) {
+                        return { el: node, props: curr.memoizedProps, list: dropdownProps.list, callback: dropdownProps.callback, fiber: curr };
                     }
                     curr = curr.return;
                 }
@@ -460,25 +474,26 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         const allEls = Array.from(document.querySelectorAll(
-            `input[name='${fieldType}'], input[id='${fieldType}'], .floating-input, div.custom-dropdown, [class*='dropdown'], input`
+            `input[name='${fieldType}'], input[id='${fieldType}'], input[name='photoIdType'], input[name='idProofType'], .floating-input, div.custom-dropdown, [class*='dropdown'], input`
         ));
         const matching = [];
         for (const itemEl of allEls) {
             let curr = getFiber(itemEl);
             while (curr) {
-                const props = curr.memoizedProps;
-                if (props && Array.isArray(props.list) && typeof props.selectedItem === "function") {
+                const dropdownProps = checkProps(curr.memoizedProps);
+                if (dropdownProps) {
+                    const props = curr.memoizedProps;
                     const isGender = fieldType === "gender" && (
                         props.name === "gender" ||
-                        props.list.some(it => matchOptionItem(it, "male") || matchOptionItem(it, "female"))
+                        dropdownProps.list.some(it => matchOptionItem(it, "male") || matchOptionItem(it, "female"))
                     );
                     const isProof = (fieldType === "photoIdType" || fieldType === "idProofType") && (
                         props.name === "photoIdType" ||
                         props.name === "idProofType" ||
-                        props.list.some(it => matchOptionItem(it, "aadhaar") || matchOptionItem(it, "passport"))
+                        dropdownProps.list.some(it => matchOptionItem(it, "aadhaar") || matchOptionItem(it, "passport"))
                     );
                     if (isGender || isProof) {
-                        matching.push({ el: itemEl, props, fiber: curr });
+                        matching.push({ el: itemEl, props, list: dropdownProps.list, callback: dropdownProps.callback, fiber: curr });
                         break;
                     }
                 }
@@ -487,7 +502,7 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         if (rowIndex != null) {
-            const byId = matching.find(m => String(m.props.id) === String(rowIndex));
+            const byId = matching.find(m => String(m.props?.id) === String(rowIndex));
             if (byId) return byId;
             if (matching[rowIndex]) return matching[rowIndex];
         }
@@ -496,15 +511,18 @@ async function fillTtdFormInMainWorld(profiles) {
 
     function selectDropdownItem(dropdownObj, wantedValue) {
         if (!dropdownObj || !wantedValue) return null;
-        const { el, props } = dropdownObj;
-        const options = props.list;
+        const { el, props, list, callback } = dropdownObj;
+        const options = list || props?.list;
         if (!Array.isArray(options) || !options.length) return null;
 
         const match = options.find(it => matchOptionItem(it, wantedValue));
         if (!match) return null;
 
         try {
-            props.selectedItem(match);
+            const cb = callback || props?.selectedItem;
+            if (typeof cb === "function") {
+                cb(match);
+            }
 
             const displayVal = match.title || match.label || match.name || match.value || String(match);
 
@@ -527,6 +545,49 @@ async function fillTtdFormInMainWorld(profiles) {
             console.warn("selectDropdownItem error:", err);
             return null;
         }
+    }
+
+    async function selectDropdownViaDom(inputEl, wantedValue) {
+        if (!inputEl || !wantedValue) return null;
+        const targetNorm = norm(wantedValue);
+
+        try {
+            inputEl.scrollIntoView({ block: "center", behavior: "instant" });
+            const trigger = inputEl.closest(".custom-dropdown, [class*='dropdown'], .form-group, div") || inputEl;
+
+            inputEl.focus();
+            trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+            trigger.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+            trigger.click();
+
+            await wait(100);
+
+            const candidates = Array.from(document.querySelectorAll(
+                "li, [role='option'], .dropdown-item, [class*='option'], [class*='item'], div.custom-dropdown-list > div, span"
+            )).filter(item => {
+                if (!item || (item.offsetWidth === 0 && item.offsetHeight === 0)) return false;
+                const txt = norm(item.textContent);
+                return txt && matchOptionItem(txt, wantedValue);
+            });
+
+            if (candidates.length > 0) {
+                const best = candidates.find(c => norm(c.textContent) === targetNorm) || candidates[0];
+                best.scrollIntoView({ block: "nearest", behavior: "instant" });
+                best.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+                best.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+                best.click();
+                await wait(80);
+
+                const currentVal = inputEl.value || "";
+                if (norm(currentVal).includes(targetNorm) || (targetNorm.includes("aadha") && norm(currentVal).includes("aadha"))) {
+                    return currentVal;
+                }
+                return best.textContent.trim();
+            }
+        } catch (e) {
+            console.warn("selectDropdownViaDom error:", e);
+        }
+        return null;
     }
 
     function updateReactInput(input, val) {
@@ -625,52 +686,55 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         // 3. Gender Dropdown
-        const genderInput = document.querySelector(`input[name='gender'][id='${i}']`) || genders[i];
+        const genderInput = document.querySelector(`input[name='gender'][id='${i}']`) ||
+            document.querySelectorAll("input[name='gender']")[i] ||
+            genders[i];
         const wantedGender = p.gender || "Male";
         const gInfo = findDropdownInfo(genderInput, "gender", i);
+        let selGender = null;
         if (gInfo) {
-            const selGender = selectDropdownItem(gInfo, wantedGender);
-            if (selGender) {
-                summary.fields.gender = selGender;
-            } else {
-                summary.errors.push(`Gender option "${wantedGender}" not found in dropdown list`);
-            }
+            selGender = selectDropdownItem(gInfo, wantedGender);
+        }
+        if (!selGender && genderInput) {
+            selGender = await selectDropdownViaDom(genderInput, wantedGender);
+        }
+        if (selGender) {
+            summary.fields.gender = selGender;
+        } else if (genderInput) {
+            updateReactInput(genderInput, wantedGender);
+            summary.fields.gender = wantedGender;
         } else {
-            if (genderInput) {
-                updateReactInput(genderInput, wantedGender);
-                summary.fields.gender = wantedGender;
-            } else {
-                summary.errors.push("Gender dropdown not found on page");
-            }
+            summary.errors.push("Gender dropdown not found on page");
         }
 
         // 4. Photo ID Type Dropdown
         const proofInput = document.querySelector(`input[name='photoIdType'][id='${i}']`) ||
             document.querySelector(`input[name='idProofType'][id='${i}']`) ||
+            document.querySelectorAll("input[name='photoIdType'], input[name='idProofType']")[i] ||
             proofTypes[i];
         const wantedProof = p.defaultId || "Aadhaar Card";
-        const pInfo = findDropdownInfo(proofInput, "photoIdType", i);
+        const pInfo = findDropdownInfo(proofInput, "photoIdType", i) || findDropdownInfo(proofInput, "idProofType", i);
+        let selProof = null;
         if (pInfo) {
-            const selProof = selectDropdownItem(pInfo, wantedProof);
-            if (selProof) {
-                summary.fields.idProof = selProof;
-            } else {
-                summary.errors.push(`ID Proof option "${wantedProof}" not found in dropdown list`);
-            }
+            selProof = selectDropdownItem(pInfo, wantedProof);
+        }
+        if (!selProof && proofInput) {
+            selProof = await selectDropdownViaDom(proofInput, wantedProof);
+        }
+        if (selProof) {
+            summary.fields.idProof = selProof;
+        } else if (proofInput) {
+            updateReactInput(proofInput, wantedProof);
+            summary.fields.idProof = wantedProof;
         } else {
-            if (proofInput) {
-                updateReactInput(proofInput, wantedProof);
-                summary.fields.idProof = wantedProof;
-            } else {
-                summary.errors.push("Photo ID Proof dropdown not found on page");
-            }
+            summary.errors.push("Photo ID Proof dropdown not found on page");
         }
 
         rowSummaries.push(summary);
     }
 
     // PASS 1.5: DELAY FOR REACT TO COMMIT STATE AND UN-DISABLE ID NUMBER
-    await wait(120);
+    await wait(150);
 
     // PASS 2: Photo ID Number (strictly preserving 12 digits for Aadhaar)
     for (let i = 0; i < rowsCount; i++) {
@@ -682,14 +746,22 @@ async function fillTtdFormInMainWorld(profiles) {
         const isAadhaar = norm(wantedProof).includes("aadha");
 
         let idInput = document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
-            document.querySelectorAll("input[name='idProofNumber']")[i];
+            document.querySelector(`input[name='photoIdNumber'][id='${i}']`) ||
+            document.querySelector(`input[name='idNumber'][id='${i}']`) ||
+            document.querySelectorAll("input[name='idProofNumber']")[i] ||
+            document.querySelectorAll("input[name='photoIdNumber']")[i] ||
+            document.querySelectorAll("input[name*='idProof'], input[name*='photoId']")[i];
 
         // Wait if still disabled by React
         let retries = 0;
-        while (idInput?.disabled && retries < 8) {
-            await wait(50);
+        while (idInput?.disabled && retries < 10) {
+            await wait(60);
             idInput = document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
-                document.querySelectorAll("input[name='idProofNumber']")[i];
+                document.querySelector(`input[name='photoIdNumber'][id='${i}']`) ||
+                document.querySelector(`input[name='idNumber'][id='${i}']`) ||
+                document.querySelectorAll("input[name='idProofNumber']")[i] ||
+                document.querySelectorAll("input[name='photoIdNumber']")[i] ||
+                document.querySelectorAll("input[name*='idProof'], input[name*='photoId']")[i];
             retries++;
         }
 
@@ -706,33 +778,36 @@ async function fillTtdFormInMainWorld(profiles) {
                 cleanId = cleanId.replace(/\s+/g, "");
             }
 
+            idInput.removeAttribute("readonly");
             updateReactInput(idInput, cleanId);
 
-            await wait(50);
-            const currentVal = (idInput.value || "").replace(/\s+/g, "");
+            await wait(60);
+            let currentVal = (idInput.value || "").replace(/\s+/g, "");
 
+            // Aadhaar 12-digit protection
             if (isAadhaar && cleanId.length === 12) {
-                if (currentVal.length === 12) {
-                    summary.fields.idNumber = true;
-                } else {
-                    // Re-enforce all 12 digits if somehow truncated
-                    idInput.removeAttribute("readonly");
+                let cleanCurrent = currentVal.replace(/\D/g, "");
+                if (cleanCurrent.length !== 12) {
+                    // Re-enforce value directly on element and dispatch input/change
                     const proto = Object.getPrototypeOf(idInput);
                     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
                         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
                     if (setter) setter.call(idInput, cleanId);
                     else idInput.value = cleanId;
+
                     if (idInput._valueTracker) idInput._valueTracker.setValue(cleanId);
                     idInput.dispatchEvent(new Event("input", { bubbles: true }));
                     idInput.dispatchEvent(new Event("change", { bubbles: true }));
                     idInput.dispatchEvent(new Event("blur", { bubbles: true }));
 
-                    await wait(30);
-                    if ((idInput.value || "").replace(/\D/g, "").length === 12) {
-                        summary.fields.idNumber = true;
-                    } else {
-                        summary.errors.push(`Aadhaar Number has ${idInput.value.length} digits (expected 12)`);
-                    }
+                    await wait(40);
+                    cleanCurrent = (idInput.value || "").replace(/\D/g, "");
+                }
+
+                if (cleanCurrent.length === 12) {
+                    summary.fields.idNumber = true;
+                } else {
+                    summary.errors.push(`Aadhaar Number has ${cleanCurrent.length} digits (expected 12)`);
                 }
             } else if (currentVal === cleanId || currentVal.includes(cleanId)) {
                 summary.fields.idNumber = true;
