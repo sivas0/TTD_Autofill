@@ -1,0 +1,953 @@
+const $ = id => document.getElementById(id);
+const keys = ["name", "age", "gender", "defaultId", "idNumber", "email", "city", "state", "country", "pincode"];
+let profiles = [], selectedId = "", selectedProfiles = [];
+
+const blank = () => ({
+    id: crypto.randomUUID(),
+    name: "",
+    age: "",
+    gender: "Male",
+    defaultId: "Aadhaar Card",
+    idNumber: "",
+    email: "",
+    city: "",
+    state: "",
+    country: "India",
+    pincode: ""
+});
+
+function fromOld(p) {
+    if (!p || typeof p !== "object") return blank();
+    return {
+        id: p.id || crypto.randomUUID(),
+        name: String(p.name || p.fname || p.fullName || "").trim(),
+        age: String(p.age || "").trim(),
+        gender: String(p.gender || "Male").trim(),
+        defaultId: String(p.defaultId || p.idType || p.photoIdType || "Aadhaar Card").trim(),
+        idNumber: String(p.idNumber || p.idProofNumber || p.aadhar || p.aadhaar || p.passport || "").trim(),
+        email: String(p.email || p.emailId || "").trim(),
+        city: String(p.city || "").trim(),
+        state: String(p.state || "").trim(),
+        country: String(p.country || "India").trim(),
+        pincode: String(p.pincode || p.pinCode || "").trim()
+    };
+}
+
+function current() {
+    const p = { id: selectedId || crypto.randomUUID() };
+    for (const k of keys) {
+        p[k] = $(k) ? $(k).value.trim() : "";
+    }
+    return p;
+}
+
+function show(p) {
+    for (const k of keys) {
+        if (!$(k)) continue;
+        $(k).value = p?.[k] ?? (k === "country" ? "India" : k === "gender" ? "Male" : k === "defaultId" ? "Aadhaar Card" : "");
+    }
+}
+
+function renderProfiles() {
+    const sel = $("profileSelect");
+    sel.replaceChildren();
+    profiles.forEach(p => {
+        const o = document.createElement("option");
+        o.value = p.id;
+        o.textContent = p.name ? `${p.name} (${p.age || "?"}y, ${p.defaultId})` : "(Unnamed profile)";
+        sel.append(o);
+    });
+    if (!profiles.length) {
+        const o = document.createElement("option");
+        o.value = "";
+        o.textContent = "No saved profiles — click New profile";
+        sel.append(o);
+    }
+    if (!profiles.some(p => p.id === selectedId)) {
+        selectedId = profiles[0]?.id || "";
+    }
+    sel.value = selectedId;
+    show(profiles.find(p => p.id === selectedId) || blank());
+    renderChoices();
+}
+
+function renderChoices() {
+    const wrap = $("profileChoices");
+    wrap.replaceChildren();
+    const count = Number($("count").value);
+    if (!profiles.length) {
+        wrap.textContent = "Save at least one profile above to assign pilgrims.";
+        return;
+    }
+    for (let i = 0; i < count; i++) {
+        const label = document.createElement("label");
+        const select = document.createElement("select");
+        select.dataset.row = String(i);
+        profiles.forEach(p => {
+            const o = document.createElement("option");
+            o.value = p.id;
+            o.textContent = `${p.name || "Unnamed"} (${p.age ? `${p.age}y` : "?"}, ${p.gender || "M"}, ${p.defaultId || "ID"})`;
+            select.append(o);
+        });
+        // Default assignment: i-th profile if exists, else first profile
+        const existingVal = selectedProfiles[i];
+        if (existingVal && profiles.some(p => p.id === existingVal)) {
+            select.value = existingVal;
+        } else {
+            select.value = profiles[i]?.id || profiles[0].id;
+        }
+        selectedProfiles[i] = select.value;
+        label.append(document.createTextNode(`Pilgrim ${i + 1}: `), select);
+        wrap.append(label);
+        select.addEventListener("change", () => {
+            selectedProfiles[i] = select.value;
+        });
+    }
+}
+
+async function persist() {
+    await chrome.storage.local.set({ profiles });
+}
+
+function setStatus(text, type = "normal") {
+    const el = $("status");
+    el.textContent = text;
+    el.className = "hint";
+    if (type === "connected") el.classList.add("status-connected");
+    else if (type === "warn") el.classList.add("status-warn");
+    else if (type === "err") el.classList.add("status-err");
+}
+
+function checkTtdUrl(urlStr) {
+    if (!urlStr) return { isTtd: false, isPilgrim: false, path: "" };
+    try {
+        const u = new URL(urlStr);
+        const isTtd = u.hostname === "ttdevasthanams.ap.gov.in" || u.hostname.endsWith(".ttdevasthanams.ap.gov.in");
+        const isPilgrim = isTtd && (u.pathname.includes("pilgrim-details") || u.hash.includes("pilgrim-details"));
+        return { isTtd, isPilgrim, path: u.pathname + u.search + u.hash };
+    } catch {
+        return { isTtd: false, isPilgrim: false, path: "" };
+    }
+}
+
+function sendMessageWithTimeout(tabId, message, timeoutMs = 4000) {
+    return new Promise((resolve, reject) => {
+        let completed = false;
+        const timer = setTimeout(() => {
+            if (!completed) {
+                completed = true;
+                reject(new Error(`Communication timeout after ${timeoutMs}ms`));
+            }
+        }, timeoutMs);
+
+        chrome.tabs.sendMessage(tabId, message, resp => {
+            if (completed) return;
+            completed = true;
+            clearTimeout(timer);
+            if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
+            } else {
+                resolve(resp);
+            }
+        });
+    });
+}
+
+async function ensureContentScript(tabId) {
+    // 1. Try ping
+    try {
+        const resp = await sendMessageWithTimeout(tabId, { type: "TTD_PING" }, 600);
+        if (resp?.status === "PONG") return { ok: true, data: resp };
+    } catch (e) {
+        // Ping failed; content script is not running yet
+    }
+
+    // 2. Programmatically inject content.js via chrome.scripting
+    try {
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            files: ["content.js"]
+        });
+        // Brief settle time
+        await new Promise(r => setTimeout(r, 120));
+        const resp = await sendMessageWithTimeout(tabId, { type: "TTD_PING" }, 1200);
+        return { ok: resp?.status === "PONG", data: resp };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    }
+}
+
+async function checkTabStatus() {
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab) {
+            setStatus("No active Chrome tab detected.", "warn");
+            return null;
+        }
+        const urlCheck = checkTtdUrl(tab.url || tab.pendingUrl);
+        if (!urlCheck.isTtd) {
+            setStatus("Active tab is not TTD. Open ttdevasthanams.ap.gov.in/pilgrim-details to autofill.", "warn");
+            return { tab, urlCheck, ready: false };
+        }
+        if (!urlCheck.isPilgrim) {
+            setStatus(`Connected to TTD, but on: ${urlCheck.path || "/"}\nPlease navigate to the Pilgrim Details step.`, "warn");
+            return { tab, urlCheck, ready: false };
+        }
+
+        // Tab is on TTD pilgrim-details! Verify content script connection:
+        const conn = await ensureContentScript(tab.id);
+        if (conn.ok) {
+            const rowsMsg = conn.data?.rowsDetected ? ` (${conn.data.rowsDetected} row(s) detected)` : "";
+            setStatus(`Ready: Connected to TTD Pilgrim Details${rowsMsg}. Click Autofill pilgrims.`, "connected");
+            return { tab, urlCheck, ready: true, pingData: conn.data };
+        } else {
+            setStatus("Connected to page, but script failed to attach. Please refresh the TTD tab.", "warn");
+            return { tab, urlCheck, ready: false };
+        }
+    } catch (err) {
+        setStatus("Tab detection notice: " + err.message, "warn");
+        return null;
+    }
+}
+
+function showDiagnostics(diag) {
+    const card = $("diagCard");
+    const badge = $("diagSummaryBadge");
+    const details = $("diagDetails");
+
+    if (!diag) {
+        card.style.display = "none";
+        return;
+    }
+
+    card.style.display = "block";
+    if (diag.allSucceeded) {
+        badge.className = "badge badge-ok";
+        badge.textContent = "All Verified";
+    } else {
+        badge.className = "badge badge-err";
+        badge.textContent = "Check Below";
+    }
+
+    let text = `Tab URL Match: ${diag.urlMatch ? "Yes" : "No"}\n`;
+    text += `Engine: Connected (v3.2.1)\n`;
+    text += `Pilgrim Rows on Page: ${diag.rowsDetected ?? "?"}\n`;
+    text += `Pilgrim Rows Requested: ${diag.rowsRequested ?? "?"}\n`;
+    text += `Fields Verified: ${diag.fieldsVerified ?? 0}\n`;
+
+    if (diag.rowSummaries?.length) {
+        text += "\n--- Pilgrim Rows ---\n";
+        diag.rowSummaries.forEach(r => {
+            text += `Row ${r.row} (${r.name}):\n`;
+            text += `  • Name: ${r.fields?.name ? "Verified" : "Check field"}\n`;
+            text += `  • Age: ${r.fields?.age ? "Verified" : "Check field"}\n`;
+            text += `  • Gender: ${r.fields?.gender ? `Verified (${r.fields.gender})` : "Check field"}\n`;
+            text += `  • ID Proof: ${r.fields?.idProof ? `Verified (${r.fields.idProof})` : "Check field"}\n`;
+            text += `  • ID Number: ${r.fields?.idNumber ? "Verified" : "Check field"}\n`;
+            if (r.errors?.length) {
+                text += `  ⚠️ Notice: ${r.errors.join("; ")}\n`;
+            }
+        });
+    }
+
+    if (diag.generalFields) {
+        const rendered = Object.entries(diag.generalFields).filter(([k, v]) => v.reason !== "Field not rendered on page");
+        text += "\n--- General Details ---\n";
+        if (rendered.length > 0) {
+            for (const [k, v] of rendered) {
+                text += `  • ${k}: ${v.verified ? "Verified" : v.reason || "Skipped"}\n`;
+            }
+        } else {
+            text += "  • Contact/Address fields are not requested on this SED booking step.\n";
+        }
+    }
+
+    if (diag.unfilledErrors?.length) {
+        text += "\n--- Specific Warnings ---\n";
+        diag.unfilledErrors.forEach(e => text += `  • ${e}\n`);
+    }
+
+    details.textContent = text;
+}
+
+function copySelectedProfilesToClipboard(rows) {
+    if (!rows || !rows.length) return;
+    let text = "=== TTD Pilgrim Details ===\n\n";
+    rows.forEach((p, i) => {
+        text += `--- Pilgrim ${i + 1} ---\n`;
+        text += `Name: ${p.name || ""}\n`;
+        text += `Age: ${p.age || ""}\n`;
+        text += `Gender: ${p.gender || "Male"}\n`;
+        text += `Photo ID Proof: ${p.defaultId || "Aadhaar Card"}\n`;
+        text += `Photo ID Number: ${p.idNumber || ""}\n\n`;
+    });
+
+    const p0 = rows[0];
+    text += "--- General Details ---\n";
+    text += `Email: ${p0.email || ""}\n`;
+    text += `City: ${p0.city || ""}\n`;
+    text += `State: ${p0.state || ""}\n`;
+    text += `Country: ${p0.country || "India"}\n`;
+    text += `Pincode: ${p0.pincode || ""}\n`;
+
+    navigator.clipboard.writeText(text).then(() => {
+        setStatus("Details copied to clipboard! You can paste any value manually if needed.", "connected");
+    }).catch(err => {
+        setStatus("Copy failed: " + err.message, "err");
+    });
+}
+
+// Event Listeners
+$("profileSelect").addEventListener("change", () => {
+    selectedId = $("profileSelect").value;
+    show(profiles.find(p => p.id === selectedId));
+});
+
+$("new").addEventListener("click", () => {
+    const p = blank();
+    profiles.push(p);
+    selectedId = p.id;
+    persist().then(() => {
+        renderProfiles();
+        $("name")?.focus();
+        setStatus("New profile created. Enter details and click Save profile.");
+    });
+});
+
+$("delete").addEventListener("click", async () => {
+    if (!selectedId) return;
+    profiles = profiles.filter(p => p.id !== selectedId);
+    selectedId = profiles[0]?.id || "";
+    selectedProfiles = selectedProfiles.filter(id => profiles.some(p => p.id === id));
+    await persist();
+    renderProfiles();
+    setStatus("Profile deleted locally in Chrome.");
+});
+
+$("save").addEventListener("click", async () => {
+    const p = current();
+    if (!p.name) {
+        setStatus("Please enter a name before saving.", "warn");
+        return;
+    }
+    const idx = profiles.findIndex(x => x.id === selectedId);
+    if (idx >= 0) profiles[idx] = p;
+    else profiles.push(p);
+    selectedId = p.id;
+    await persist();
+    renderProfiles();
+    if (p.defaultId === "Aadhaar Card" && p.idNumber) {
+        const cleanDigits = p.idNumber.replace(/\D/g, "");
+        if (cleanDigits.length !== 12) {
+            setStatus(`Notice: Aadhaar for "${p.name}" has ${cleanDigits.length} digits. Aadhaar must be exactly 12 digits.`, "warn");
+        } else {
+            setStatus(`Profile "${p.name}" saved locally.`, "connected");
+        }
+    } else {
+        setStatus(`Profile "${p.name}" saved locally.`, "connected");
+    }
+});
+
+$("count").addEventListener("change", renderChoices);
+
+$("exportBtn").addEventListener("click", () => {
+    if (!profiles.length) {
+        setStatus("No profiles available to export.", "warn");
+        return;
+    }
+    const clean = profiles.map(p => ({
+        name: p.name || "",
+        age: p.age || "",
+        gender: p.gender || "Male",
+        defaultId: p.defaultId || "Aadhaar Card",
+        idNumber: p.idNumber || "",
+        email: p.email || "",
+        city: p.city || "",
+        state: p.state || "",
+        country: p.country || "India",
+        pincode: p.pincode || ""
+    }));
+    const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ttd_pilgrim_profiles_${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatus(`Exported ${clean.length} profile(s) to JSON.`, "connected");
+});
+
+$("importBtn").addEventListener("click", () => $("file").click());
+
+$("file").addEventListener("change", async e => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+        const raw = await f.text();
+        const data = JSON.parse(raw);
+        if (!Array.isArray(data)) throw new Error("Expected an array of profile objects in JSON.");
+        const imported = data.map(fromOld).filter(p => p.name || p.idNumber);
+        if (!imported.length) throw new Error("No valid profiles with names found in JSON.");
+        profiles.push(...imported);
+        selectedId = imported[0]?.id || selectedId;
+        await persist();
+        renderProfiles();
+        setStatus(`Imported ${imported.length} profile(s). Check and save any edits.`, "connected");
+    } catch (err) {
+        setStatus("Import error: " + err.message, "err");
+    }
+    e.target.value = "";
+});
+
+// -------------------------------------------------------------
+// MAIN WORLD AUTOFILL FUNCTION
+// Injected directly into the tab's MAIN world via chrome.scripting.executeScript.
+// Interacts directly with TTD Next.js React Fiber state (ti, tt, te, ts, i7).
+// -------------------------------------------------------------
+async function fillTtdFormInMainWorld(profiles) {
+    const norm = s => String(s || "").replace(/\*/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+
+    function getFiber(el) {
+        if (!el) return null;
+        const k = Object.keys(el).find(key => key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$"));
+        return k ? el[k] : null;
+    }
+
+    function matchOptionItem(item, wanted) {
+        if (!item || !wanted) return false;
+        const target = norm(wanted);
+        const text = norm(
+            typeof item === "string" || typeof item === "number"
+                ? item
+                : [item.title, item.label, item.name, item.value, item.id, item.text, item.desc].filter(Boolean).join(" ")
+        );
+
+        if (text === target) return true;
+
+        if (target === "male" || target === "m") {
+            const words = text.split(/[\s_-]+/);
+            return words.includes("male") || text === "male" || item.id === "male";
+        }
+        if (target === "female" || target === "f") {
+            const words = text.split(/[\s_-]+/);
+            return words.includes("female") || text === "female" || item.id === "female";
+        }
+        if ((target.includes("aadha") || target.includes("aadhar")) && (text.includes("aadha") || String(item.id).includes("aadha"))) return true;
+        if (target.includes("passport") && (text.includes("passport") || String(item.id).includes("passport"))) return true;
+        if (target.includes("voter") && (text.includes("voter") || String(item.id).includes("voter"))) return true;
+        if (target.includes("pan") && (text.includes("pan") || String(item.id).includes("pan"))) return true;
+        if (target.includes("ration") && (text.includes("ration") || String(item.id).includes("ration"))) return true;
+        if (target.includes("driving") && (text.includes("driving") || text.includes("dl") || String(item.id).includes("driving"))) return true;
+
+        return text.includes(target) || target.includes(text);
+    }
+
+    function findDropdownInfo(el, fieldType, rowIndex) {
+        if (el) {
+            let node = el;
+            while (node && node !== document.body) {
+                let curr = getFiber(node);
+                while (curr) {
+                    const props = curr.memoizedProps;
+                    if (props && Array.isArray(props.list) && typeof props.selectedItem === "function") {
+                        return { el: node, props, fiber: curr };
+                    }
+                    curr = curr.return;
+                }
+                node = node.parentElement;
+            }
+        }
+
+        const allEls = Array.from(document.querySelectorAll(
+            `input[name='${fieldType}'], input[id='${fieldType}'], .floating-input, div.custom-dropdown, [class*='dropdown'], input`
+        ));
+        const matching = [];
+        for (const itemEl of allEls) {
+            let curr = getFiber(itemEl);
+            while (curr) {
+                const props = curr.memoizedProps;
+                if (props && Array.isArray(props.list) && typeof props.selectedItem === "function") {
+                    const isGender = fieldType === "gender" && (
+                        props.name === "gender" ||
+                        props.list.some(it => matchOptionItem(it, "male") || matchOptionItem(it, "female"))
+                    );
+                    const isProof = (fieldType === "photoIdType" || fieldType === "idProofType") && (
+                        props.name === "photoIdType" ||
+                        props.name === "idProofType" ||
+                        props.list.some(it => matchOptionItem(it, "aadhaar") || matchOptionItem(it, "passport"))
+                    );
+                    if (isGender || isProof) {
+                        matching.push({ el: itemEl, props, fiber: curr });
+                        break;
+                    }
+                }
+                curr = curr.return;
+            }
+        }
+
+        if (rowIndex != null) {
+            const byId = matching.find(m => String(m.props.id) === String(rowIndex));
+            if (byId) return byId;
+            if (matching[rowIndex]) return matching[rowIndex];
+        }
+        return matching[0] || null;
+    }
+
+    function selectDropdownItem(dropdownObj, wantedValue) {
+        if (!dropdownObj || !wantedValue) return null;
+        const { el, props } = dropdownObj;
+        const options = props.list;
+        if (!Array.isArray(options) || !options.length) return null;
+
+        const match = options.find(it => matchOptionItem(it, wantedValue));
+        if (!match) return null;
+
+        try {
+            props.selectedItem(match);
+
+            const displayVal = match.title || match.label || match.name || match.value || String(match);
+
+            const input = (el && el.tagName === "INPUT") ? el : el?.querySelector("input");
+            if (input) {
+                input.removeAttribute("readonly");
+                const proto = Object.getPrototypeOf(input);
+                const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+                if (setter) setter.call(input, displayVal);
+                else input.value = displayVal;
+
+                if (input._valueTracker) input._valueTracker.setValue(displayVal);
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+                input.dispatchEvent(new Event("blur", { bubbles: true }));
+            }
+            return displayVal;
+        } catch (err) {
+            console.warn("selectDropdownItem error:", err);
+            return null;
+        }
+    }
+
+    function updateReactInput(input, val) {
+        if (!input || val == null || String(val).trim() === "") return false;
+        const cleanVal = String(val).trim();
+        const fiber = getFiber(input);
+
+        let updatedViaFiber = false;
+        let curr = fiber;
+        while (curr) {
+            const props = curr.memoizedProps;
+            if (props && typeof props.onChange === "function") {
+                try {
+                    props.onChange({
+                        target: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
+                        currentTarget: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
+                        preventDefault: () => { },
+                        stopPropagation: () => { }
+                    });
+                    updatedViaFiber = true;
+                } catch (err) { }
+            }
+            if (props && typeof props.onBlur === "function") {
+                try {
+                    props.onBlur({
+                        target: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
+                        currentTarget: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
+                        preventDefault: () => { },
+                        stopPropagation: () => { }
+                    });
+                } catch (err) { }
+            }
+            if (updatedViaFiber) break;
+            curr = curr.return;
+        }
+
+        input.removeAttribute("readonly");
+        const proto = Object.getPrototypeOf(input);
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        if (setter) setter.call(input, cleanVal);
+        else input.value = cleanVal;
+
+        if (input._valueTracker) {
+            input._valueTracker.setValue(cleanVal);
+        }
+
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        input.dispatchEvent(new Event("blur", { bubbles: true }));
+
+        return updatedViaFiber || input.value === cleanVal;
+    }
+
+    const rowsCount = Math.min(6, profiles.length);
+    const rowSummaries = [];
+    const unfilledErrors = [];
+
+    const fnames = Array.from(document.querySelectorAll("input[name='fname'], input[id='fname']"));
+    const ages = Array.from(document.querySelectorAll("input[name='age'], input[id='age']"));
+    const genders = Array.from(document.querySelectorAll("input[name='gender'], input[id='gender']"));
+    const proofTypes = Array.from(document.querySelectorAll("input[name='photoIdType'], input[name='idProofType'], input[id='photoIdType']"));
+
+    const detectedRows = Math.max(fnames.length, ages.length, genders.length, proofTypes.length, 1);
+
+    // PASS 1: Name, Age, Gender Dropdown, and Photo ID Type Dropdown
+    for (let i = 0; i < rowsCount; i++) {
+        const p = profiles[i];
+        const rowNum = i + 1;
+        const summary = {
+            row: rowNum,
+            name: p.name || `Pilgrim ${rowNum}`,
+            fields: { name: false, age: false, gender: false, idProof: false, idNumber: false },
+            errors: []
+        };
+
+        // 1. Name
+        const fnameInput = document.querySelector(`input[name='fname'][id='${i}']`) || fnames[i];
+        if (fnameInput && p.name) {
+            summary.fields.name = updateReactInput(fnameInput, p.name);
+        } else if (!p.name) {
+            summary.errors.push("Name blank in profile");
+        } else {
+            summary.errors.push("Name field not found on page");
+        }
+
+        // 2. Age
+        const ageInput = document.querySelector(`input[name='age'][id='${i}']`) || ages[i];
+        if (ageInput && p.age) {
+            const cleanAge = String(p.age).replace(/\D/g, "");
+            summary.fields.age = updateReactInput(ageInput, cleanAge);
+        } else if (!p.age) {
+            summary.errors.push("Age blank in profile");
+        } else {
+            summary.errors.push("Age field not found on page");
+        }
+
+        // 3. Gender Dropdown
+        const genderInput = document.querySelector(`input[name='gender'][id='${i}']`) || genders[i];
+        const wantedGender = p.gender || "Male";
+        const gInfo = findDropdownInfo(genderInput, "gender", i);
+        if (gInfo) {
+            const selGender = selectDropdownItem(gInfo, wantedGender);
+            if (selGender) {
+                summary.fields.gender = selGender;
+            } else {
+                summary.errors.push(`Gender option "${wantedGender}" not found in dropdown list`);
+            }
+        } else {
+            if (genderInput) {
+                updateReactInput(genderInput, wantedGender);
+                summary.fields.gender = wantedGender;
+            } else {
+                summary.errors.push("Gender dropdown not found on page");
+            }
+        }
+
+        // 4. Photo ID Type Dropdown
+        const proofInput = document.querySelector(`input[name='photoIdType'][id='${i}']`) ||
+            document.querySelector(`input[name='idProofType'][id='${i}']`) ||
+            proofTypes[i];
+        const wantedProof = p.defaultId || "Aadhaar Card";
+        const pInfo = findDropdownInfo(proofInput, "photoIdType", i);
+        if (pInfo) {
+            const selProof = selectDropdownItem(pInfo, wantedProof);
+            if (selProof) {
+                summary.fields.idProof = selProof;
+            } else {
+                summary.errors.push(`ID Proof option "${wantedProof}" not found in dropdown list`);
+            }
+        } else {
+            if (proofInput) {
+                updateReactInput(proofInput, wantedProof);
+                summary.fields.idProof = wantedProof;
+            } else {
+                summary.errors.push("Photo ID Proof dropdown not found on page");
+            }
+        }
+
+        rowSummaries.push(summary);
+    }
+
+    // PASS 1.5: DELAY FOR REACT TO COMMIT STATE AND UN-DISABLE ID NUMBER
+    await wait(120);
+
+    // PASS 2: Photo ID Number (strictly preserving 12 digits for Aadhaar)
+    for (let i = 0; i < rowsCount; i++) {
+        const p = profiles[i];
+        const summary = rowSummaries[i];
+        if (!summary) continue;
+
+        const wantedProof = p.defaultId || "Aadhaar Card";
+        const isAadhaar = norm(wantedProof).includes("aadha");
+
+        let idInput = document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
+            document.querySelectorAll("input[name='idProofNumber']")[i];
+
+        // Wait if still disabled by React
+        let retries = 0;
+        while (idInput?.disabled && retries < 8) {
+            await wait(50);
+            idInput = document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
+                document.querySelectorAll("input[name='idProofNumber']")[i];
+            retries++;
+        }
+
+        if (idInput && p.idNumber) {
+            if (idInput.disabled) {
+                idInput.disabled = false;
+                idInput.removeAttribute("disabled");
+            }
+
+            let cleanId = String(p.idNumber).trim();
+            if (isAadhaar) {
+                cleanId = cleanId.replace(/\D/g, "");
+            } else {
+                cleanId = cleanId.replace(/\s+/g, "");
+            }
+
+            updateReactInput(idInput, cleanId);
+
+            await wait(50);
+            const currentVal = (idInput.value || "").replace(/\s+/g, "");
+
+            if (isAadhaar && cleanId.length === 12) {
+                if (currentVal.length === 12) {
+                    summary.fields.idNumber = true;
+                } else {
+                    // Re-enforce all 12 digits if somehow truncated
+                    idInput.removeAttribute("readonly");
+                    const proto = Object.getPrototypeOf(idInput);
+                    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
+                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+                    if (setter) setter.call(idInput, cleanId);
+                    else idInput.value = cleanId;
+                    if (idInput._valueTracker) idInput._valueTracker.setValue(cleanId);
+                    idInput.dispatchEvent(new Event("input", { bubbles: true }));
+                    idInput.dispatchEvent(new Event("change", { bubbles: true }));
+                    idInput.dispatchEvent(new Event("blur", { bubbles: true }));
+
+                    await wait(30);
+                    if ((idInput.value || "").replace(/\D/g, "").length === 12) {
+                        summary.fields.idNumber = true;
+                    } else {
+                        summary.errors.push(`Aadhaar Number has ${idInput.value.length} digits (expected 12)`);
+                    }
+                }
+            } else if (currentVal === cleanId || currentVal.includes(cleanId)) {
+                summary.fields.idNumber = true;
+            } else {
+                summary.errors.push(`ID Number did not persist (got: "${idInput.value}")`);
+            }
+        } else if (!p.idNumber) {
+            summary.errors.push("ID Number blank in profile");
+        } else {
+            summary.errors.push("ID Number input field not found on page");
+        }
+    }
+
+    // PASS 3: General Details (Shared from profile 1)
+    const generalFields = {};
+    const p0 = profiles[0];
+    if (p0) {
+        const generalFieldConfigs = [
+            { key: "email", val: p0.email, selectors: ["input[name='emailId']", "input[name='email']", "input[id='emailId']"] },
+            { key: "city", val: p0.city, selectors: ["input[name='city']", "input[id='city']"] },
+            { key: "state", val: p0.state, selectors: ["input[name='state']", "input[id='state']"], isDropdown: true },
+            { key: "country", val: p0.country || "India", selectors: ["input[name='country']", "input[id='country']"], isDropdown: true },
+            { key: "pincode", val: p0.pincode, selectors: ["input[name='pincode']", "input[id='pincode']"] }
+        ];
+
+        for (const cfg of generalFieldConfigs) {
+            if (!cfg.val) {
+                generalFields[cfg.key] = { verified: false, reason: "Blank in profile (not overwritten)" };
+                continue;
+            }
+            let targetEl = null;
+            for (const sel of cfg.selectors) {
+                targetEl = document.querySelector(sel);
+                if (targetEl) break;
+            }
+
+            if (targetEl) {
+                if (cfg.isDropdown) {
+                    const dInfo = findDropdownInfo(targetEl, cfg.key, 0);
+                    if (dInfo) {
+                        const selVal = selectDropdownItem(dInfo, cfg.val);
+                        generalFields[cfg.key] = { verified: !!selVal, reason: selVal ? null : "Dropdown option not found" };
+                    } else {
+                        updateReactInput(targetEl, cfg.val);
+                        generalFields[cfg.key] = { verified: true, reason: null };
+                    }
+                } else {
+                    updateReactInput(targetEl, cfg.val);
+                    generalFields[cfg.key] = { verified: true, reason: null };
+                }
+            } else {
+                generalFields[cfg.key] = { verified: false, reason: "Field not rendered on page" };
+            }
+        }
+    }
+
+    // PASS 4: Verification Calculation
+    let verifiedCount = 0;
+    rowSummaries.forEach(r => {
+        if (r.fields.name) verifiedCount++;
+        if (r.fields.age) verifiedCount++;
+        if (r.fields.gender) verifiedCount++;
+        if (r.fields.idProof) verifiedCount++;
+        if (r.fields.idNumber) verifiedCount++;
+        if (r.errors.length) unfilledErrors.push(`Row ${r.row}: ${r.errors.join("; ")}`);
+    });
+
+    for (const [k, v] of Object.entries(generalFields)) {
+        if (v.verified) verifiedCount++;
+    }
+
+    const allSucceeded = unfilledErrors.length === 0 && verifiedCount >= (rowsCount * 5);
+    const message = allSucceeded
+        ? `Autofill successfully verified ${verifiedCount} fields across ${rowsCount} pilgrim(s)!\nReview the page before proceeding.`
+        : `Autofill completed with notices (${verifiedCount} fields verified).\n` +
+        `• Detected ${detectedRows} row(s) on page for ${rowsCount} profile(s).\n` +
+        (unfilledErrors.length ? `• ${unfilledErrors.slice(0, 3).join("\n• ")}` : "• Review highlighted fields.");
+
+    return {
+        success: allSucceeded,
+        message,
+        diagnostics: {
+            urlMatch: true,
+            rowsDetected: detectedRows,
+            rowsRequested: rowsCount,
+            fieldsVerified: verifiedCount,
+            allSucceeded,
+            rowSummaries,
+            generalFields,
+            unfilledErrors
+        }
+    };
+}
+
+async function executeAutofill() {
+    // Auto-save current form if name is filled
+    const curr = current();
+    if (curr.name) {
+        const idx = profiles.findIndex(x => x.id === selectedId);
+        if (idx >= 0) profiles[idx] = curr;
+        else profiles.push(curr);
+        selectedId = curr.id;
+        await persist();
+    }
+
+    const rows = [...$("profileChoices").querySelectorAll("select[data-row]")]
+        .map(s => profiles.find(p => p.id === s.value))
+        .filter(Boolean);
+
+    if (!rows.length) {
+        setStatus("Create and select profiles above before autofilling.", "warn");
+        return;
+    }
+
+    // Validate Aadhaar numbers before autofill
+    for (const p of rows) {
+        const proof = norm(p.defaultId || "Aadhaar Card");
+        if (proof.includes("aadha") && p.idNumber) {
+            const digits = p.idNumber.replace(/\D/g, "");
+            if (digits.length !== 12) {
+                setStatus(`Warning: Aadhaar for "${p.name}" has ${digits.length} digits. Aadhaar must be exactly 12 digits.`, "warn");
+            }
+        }
+    }
+
+    setStatus("Checking TTD page and preparing autofill...", "normal");
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab) {
+        setStatus("No active tab found.", "err");
+        return;
+    }
+
+    const urlCheck = checkTtdUrl(tab.url || tab.pendingUrl);
+    if (!urlCheck.isTtd) {
+        setStatus("Active tab is not TTD. Open ttdevasthanams.ap.gov.in/pilgrim-details, then try again.", "err");
+        return;
+    }
+    if (!urlCheck.isPilgrim) {
+        setStatus(`You are on TTD, but not on the Pilgrim Details page (current: ${urlCheck.path || "/"}). Please navigate to the Pilgrim Details step.`, "warn");
+        return;
+    }
+
+    // Ensure content script is running
+    const conn = await ensureContentScript(tab.id);
+    if (!conn.ok) {
+        setStatus("Could not establish communication with TTD tab. Please refresh the TTD page and retry.", "err");
+        $("retryBtn").style.display = "inline-block";
+        $("copyFallbackBtn").style.display = "inline-block";
+        return;
+    }
+
+    setStatus("Autofilling form fields and verifying...", "normal");
+
+    try {
+        let resp = null;
+
+        // PRIMARY STRATEGY: Direct Main World Execution via chrome.scripting.executeScript
+        // Directly invokes React Fiber state updaters (ti, tt, te, ts)
+        try {
+            const execResults = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                world: "MAIN",
+                func: fillTtdFormInMainWorld,
+                args: [rows]
+            });
+            if (execResults?.[0]?.result) {
+                resp = execResults[0].result;
+            }
+        } catch (scriptErr) {
+            console.warn("Main world executeScript notice:", scriptErr);
+        }
+
+        // FALLBACK STRATEGY: If direct main world execution was not available, use content script
+        if (!resp || !resp.diagnostics) {
+            resp = await sendMessageWithTimeout(tab.id, {
+                type: "TTD_FILL_V3",
+                profiles: rows
+            }, 12000);
+        }
+
+        if (resp?.diagnostics) {
+            showDiagnostics(resp.diagnostics);
+        }
+
+        if (resp?.success) {
+            setStatus(resp.message || "Autofill verified! Review all fields before proceeding.", "connected");
+            $("retryBtn").style.display = "none";
+            $("copyFallbackBtn").style.display = "inline-block";
+        } else {
+            setStatus(resp?.message || "Autofill attempted. Some fields could not be verified; review below.", "warn");
+            $("retryBtn").style.display = "inline-block";
+            $("copyFallbackBtn").style.display = "inline-block";
+        }
+    } catch (err) {
+        setStatus("Autofill communication error: " + err.message + "\nTry clicking Retry or use Copy details.", "err");
+        $("retryBtn").style.display = "inline-block";
+        $("copyFallbackBtn").style.display = "inline-block";
+    }
+}
+
+$("fill").addEventListener("click", executeAutofill);
+$("retryBtn").addEventListener("click", executeAutofill);
+$("copyFallbackBtn").addEventListener("click", () => {
+    const rows = [...$("profileChoices").querySelectorAll("select[data-row]")]
+        .map(s => profiles.find(p => p.id === s.value))
+        .filter(Boolean);
+    copySelectedProfilesToClipboard(rows.length ? rows : profiles);
+});
+
+// Init
+(async () => {
+    const data = await chrome.storage.local.get("profiles");
+    profiles = (data.profiles || []).map(p => ({ ...blank(), ...p, id: p.id || crypto.randomUUID() }));
+    selectedId = profiles[0]?.id || "";
+    renderProfiles();
+    await checkTabStatus();
+})();

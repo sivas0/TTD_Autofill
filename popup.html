@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TTD Pilgrim Autofill</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      width: 380px;
+      max-height: 590px;
+      overflow-y: auto;
+      margin: 0;
+      padding: 14px;
+      color: #202938;
+      background: #fafbfe;
+    }
+    h1 { font-size: 18px; margin: 0 0 5px; color: #1e293b; }
+    p { margin: 5px 0 10px; color: #5e6877; }
+    .hint { font-size: 11px; color: #657080; }
+    label { display: block; font-weight: 600; margin: 8px 0 3px; font-size: 12px; }
+    input, select {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #c7ced8;
+      border-radius: 7px;
+      background: #fff;
+      font: inherit;
+      color: #1e293b;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: #63349b;
+      box-shadow: 0 0 0 2px rgba(99, 52, 155, 0.15);
+    }
+    button {
+      border: 0;
+      border-radius: 7px;
+      background: #63349b;
+      color: white;
+      padding: 9px 10px;
+      font: 600 12px system-ui;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button:hover { background: #502781; }
+    button.secondary { background: #edf0f5; color: #263244; }
+    button.secondary:hover { background: #dfe4ec; }
+    button.danger { background: #fbe9e9; color: #9d2020; }
+    button.danger:hover { background: #f7d4d4; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .actions { display: flex; gap: 7px; margin-top: 10px; }
+    .actions button { flex: 1; }
+    .card {
+      border: 1px solid #e0e4ea;
+      border-radius: 9px;
+      padding: 11px;
+      margin: 9px 0;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .full { grid-column: 1 / -1; }
+    #status {
+      white-space: pre-wrap;
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      line-height: 1.45;
+      background: #f1f5f9;
+      color: #334155;
+    }
+    .status-connected { background: #ecfdf5 !important; color: #065f46 !important; border: 1px solid #a7f3d0; }
+    .status-warn { background: #fffbeb !important; color: #92400e !important; border: 1px solid #fde68a; }
+    .status-err { background: #fef2f2 !important; color: #991b1b !important; border: 1px solid #fecaca; }
+    .profile-choice { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
+    .profile-choice label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 500; }
+    .profile-choice select { flex: 1; }
+    .diag-box {
+      margin-top: 8px;
+      padding: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #475569;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .badge-ok { background: #d1fae5; color: #065f46; }
+    .badge-err { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <h1>TTD Pilgrim Autofill</h1>
+  <p>Save profiles locally, select pilgrim count, assign members, and autofill the form.</p>
+
+  <!-- Edit Saved Profile Card -->
+  <div class="card">
+    <label for="profileSelect">Edit saved profile</label>
+    <select id="profileSelect"></select>
+    <div class="actions">
+      <button type="button" id="new" class="secondary">New profile</button>
+      <button type="button" id="delete" class="danger">Delete profile</button>
+    </div>
+    <div class="grid" style="margin-top: 8px;">
+      <div>
+        <label for="name">Name *</label>
+        <input id="name" autocomplete="off" placeholder="Full name">
+      </div>
+      <div>
+        <label for="age">Age *</label>
+        <input id="age" inputmode="numeric" placeholder="Age (e.g. 35)">
+      </div>
+      <div>
+        <label for="gender">Gender *</label>
+        <select id="gender">
+          <option value="Male">Male</option>
+          <option value="Female">Female</option>
+          <option value="Transgender">Other / Transgender</option>
+        </select>
+      </div>
+      <div>
+        <label for="defaultId">Photo ID Proof *</label>
+        <select id="defaultId">
+          <option value="Aadhaar Card">Aadhaar Card</option>
+          <option value="Passport">Passport</option>
+        </select>
+      </div>
+      <div class="full">
+        <label for="idNumber">Photo ID Number *</label>
+        <input id="idNumber" autocomplete="off" placeholder="12-digit Aadhaar or Passport No">
+      </div>
+      <div class="full">
+        <label for="email">Email *</label>
+        <input id="email" type="email" autocomplete="off" placeholder="name@example.com">
+      </div>
+      <div>
+        <label for="city">City *</label>
+        <input id="city" autocomplete="off" placeholder="City / Town">
+      </div>
+      <div>
+        <label for="state">State *</label>
+        <input id="state" autocomplete="off" placeholder="State">
+      </div>
+      <div>
+        <label for="country">Country *</label>
+        <input id="country" value="India" autocomplete="off" placeholder="Country">
+      </div>
+      <div>
+        <label for="pincode">Pincode *</label>
+        <input id="pincode" inputmode="numeric" autocomplete="off" placeholder="6-digit Pincode">
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" id="save">Save profile</button>
+      <button type="button" id="exportBtn" class="secondary" title="Export all profiles to JSON">Export</button>
+      <button type="button" id="importBtn" class="secondary" title="Import profiles from JSON">Import</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </div>
+
+  <!-- Pilgrims to Fill Card -->
+  <div class="card">
+    <label for="count">Number of pilgrims to fill</label>
+    <select id="count">
+      <option value="1">1</option>
+      <option value="2">2</option>
+      <option value="3">3</option>
+      <option value="4">4</option>
+      <option value="5">5</option>
+      <option value="6">6</option>
+    </select>
+    <div id="profileChoices" class="profile-choice"></div>
+    <div class="actions">
+      <button type="button" id="fill">Autofill pilgrim details</button>
+      <button type="button" id="retryBtn" class="secondary" style="display:none">Retry</button>
+      <button type="button" id="copyFallbackBtn" class="secondary" style="display:none" title="Copy formatted details to clipboard">Copy details</button>
+    </div>
+  </div>
+
+  <!-- Real-time Status Banner -->
+  <div id="status" class="hint">Checking active tab and page connection...</div>
+
+  <!-- Diagnostics Details Container -->
+  <div id="diagCard" class="card" style="display:none;background:#f8fafc;padding:9px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span style="font-weight:600;font-size:11px;color:#1e293b;">Diagnostics Breakdown</span>
+      <span id="diagSummaryBadge" class="badge"></span>
+    </div>
+    <div id="diagDetails" class="diag-box"></div>
+  </div>
+
+  <p class="hint" style="margin-top:10px;">The extension never clicks Continue, OTP, or submits booking. Review all fields before proceeding.</p>
+
+  <script src="popup.js"></script>
+</body>
+</html>
