@@ -97,7 +97,7 @@
     // Priority 2: Mobile containers, Angular, or generic card/row containers
     const candidateContainers = Array.from(
       document.querySelectorAll(
-        ".ptWmAW_mobileContainer, [class*='mobileContainer'], .jYni7G_grid-container > div, " +
+        ".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='gruhastha' i], [id*='gruhastha' i], .jYni7G_grid-container > div, " +
         "[formarrayname] > div, [formarrayname] > mat-card, " +
         ".pilgrim-row, .pilgrim-card, mat-card, .mat-mdc-card, .card, tr"
       )

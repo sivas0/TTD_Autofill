@@ -672,53 +672,85 @@ async function fillTtdFormInMainWorld(profiles) {
     function updateReactInput(input, val) {
         if (!input || val == null || String(val).trim() === "") return false;
         const cleanVal = String(val).trim();
-        const fiber = getFiber(input);
 
-        let updatedViaFiber = false;
+        input.removeAttribute("readonly");
+        try { input.focus(); } catch (e) { }
+
+        // 1. Reset React's internal _valueTracker so React detects nextValue !== lastValue and triggers onChange
+        const tracker = input._valueTracker;
+        if (tracker) {
+            tracker.setValue(cleanVal ? "" : "__diff__");
+        }
+
+        // 2. Set the native DOM property via prototype setter (bypassing React's wrapper)
+        const proto = Object.getPrototypeOf(input);
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set ||
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+
+        if (setter) {
+            setter.call(input, cleanVal);
+        } else {
+            input.value = cleanVal;
+        }
+
+        // 3. Dispatch native input events with composed & bubbles for React 18 / Next.js synthetic listeners
+        try {
+            input.dispatchEvent(new InputEvent("input", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                inputType: "insertReplacementText",
+                data: cleanVal
+            }));
+        } catch (e) {
+            input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        }
+        input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+
+        // 4. Directly notify React Fiber and __reactProps$ handlers with the actual DOM input
+        let updatedViaReact = false;
+        const reactPropsKey = Object.keys(input).find(k => k.startsWith("__reactProps$"));
+        const reactProps = reactPropsKey ? input[reactPropsKey] : null;
+        if (reactProps) {
+            if (typeof reactProps.onChange === "function") {
+                try {
+                    reactProps.onChange({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                    updatedViaReact = true;
+                } catch (err) { }
+            }
+            if (typeof reactProps.onInput === "function") {
+                try {
+                    reactProps.onInput({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                    updatedViaReact = true;
+                } catch (err) { }
+            }
+        }
+
+        const fiber = getFiber(input);
         let curr = fiber;
         while (curr) {
             const props = curr.memoizedProps;
-            if (props && typeof props.onChange === "function") {
-                try {
-                    props.onChange({
-                        target: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
-                        currentTarget: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
-                        preventDefault: () => { },
-                        stopPropagation: () => { }
-                    });
-                    updatedViaFiber = true;
-                } catch (err) { }
+            if (props && props !== reactProps) {
+                if (typeof props.onChange === "function") {
+                    try {
+                        props.onChange({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                        updatedViaReact = true;
+                    } catch (err) { }
+                }
+                if (typeof props.onInput === "function") {
+                    try {
+                        props.onInput({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                        updatedViaReact = true;
+                    } catch (err) { }
+                }
             }
-            if (props && typeof props.onBlur === "function") {
-                try {
-                    props.onBlur({
-                        target: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
-                        currentTarget: { name: props.name || input.name, id: props.id || input.id, value: cleanVal },
-                        preventDefault: () => { },
-                        stopPropagation: () => { }
-                    });
-                } catch (err) { }
-            }
-            if (updatedViaFiber) break;
+            if (updatedViaReact) break;
             curr = curr.return;
         }
 
-        input.removeAttribute("readonly");
-        const proto = Object.getPrototypeOf(input);
-        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-        if (setter) setter.call(input, cleanVal);
-        else input.value = cleanVal;
-
-        if (input._valueTracker) {
-            input._valueTracker.setValue(cleanVal);
-        }
-
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-        input.dispatchEvent(new Event("blur", { bubbles: true }));
-
-        return updatedViaFiber || input.value === cleanVal;
+        return input.value === cleanVal || updatedViaReact;
     }
 
     function updateSelectOrInput(el, val) {
@@ -738,9 +770,21 @@ async function fillTtdFormInMainWorld(profiles) {
                 if (setter) setter.call(el, match.value);
                 else el.value = match.value;
                 el.selectedIndex = match.index;
-                el.dispatchEvent(new Event("input", { bubbles: true }));
-                el.dispatchEvent(new Event("change", { bubbles: true }));
-                el.dispatchEvent(new Event("blur", { bubbles: true }));
+
+                if (el._valueTracker) {
+                    el._valueTracker.setValue("");
+                }
+
+                el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+                el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+
+                const reactPropsKey = Object.keys(el).find(k => k.startsWith("__reactProps$"));
+                const reactProps = reactPropsKey ? el[reactPropsKey] : null;
+                if (reactProps && typeof reactProps.onChange === "function") {
+                    try {
+                        reactProps.onChange({ target: el, currentTarget: el, bubbles: true });
+                    } catch (e) { }
+                }
                 return true;
             }
             return false;
@@ -750,7 +794,7 @@ async function fillTtdFormInMainWorld(profiles) {
 
     function findInputByLabel(scope, ...keywords) {
         if (!scope) scope = document;
-        const labels = Array.from(scope.querySelectorAll("label, [class*='label'], mat-label")).filter(el => {
+        const labels = Array.from(scope.querySelectorAll("label, [class*='label'], mat-label, span")).filter(el => {
             const txt = (el.textContent || "").trim().toLowerCase();
             if (!txt || txt.length > 50) return false;
             return keywords.some(kw => txt === kw || txt.startsWith(kw) || txt.includes(kw));
@@ -759,13 +803,13 @@ async function fillTtdFormInMainWorld(profiles) {
             const forId = lbl.getAttribute("for");
             if (forId) {
                 const el = document.getElementById(forId);
-                if (el && (el.tagName === "INPUT" || el.tagName === "SELECT")) return el;
+                if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.getAttribute("role") === "combobox")) return el;
             }
-            const inner = lbl.querySelector("input, select");
+            const inner = lbl.querySelector("input, select, [role='combobox']");
             if (inner) return inner;
             const parent = lbl.parentElement;
             if (parent) {
-                const sibling = parent.querySelector("input, select");
+                const sibling = parent.querySelector("input, select, [role='combobox'], [class*='select']");
                 if (sibling && sibling !== lbl) return sibling;
             }
         }
@@ -778,20 +822,20 @@ async function fillTtdFormInMainWorld(profiles) {
 
     // Detect row containers (Mobile: .ptWmAW_mobileContainer; Desktop: [class*='grid-container'] > div, tr, card, etc.)
     let candidateContainers = Array.from(document.querySelectorAll(
-        ".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='pilgrimContainer'], [class*='sevakContainer'], [class*='grid-container'] > div, tr.pilgrim-row, .card, [class*='card']"
+        ".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='pilgrimContainer'], [class*='sevakContainer'], [class*='gruhastha' i], [id*='gruhastha' i], .jYni7G_grid-container > div, [class*='grid-container'] > div, tr.pilgrim-row, .card, [class*='card'], section"
     )).filter(c => {
         if (!c.querySelector("input, select, [role='combobox']")) return false;
         // Exclude sections that are purely general/address details without any pilgrim fields
-        const hasPilgrim = c.querySelector("input[name*='name' i], input[name*='fname' i], input[name*='age' i], select[name*='gender' i], select[name*='id' i], input[name*='id' i], input[placeholder*='name' i], input[placeholder*='age' i]");
+        const hasPilgrim = c.querySelector("input[name*='name' i], input[name*='fname' i], input[name*='age' i], select[name*='gender' i], select[name*='id' i], input[name*='id' i], input[placeholder*='name' i], input[placeholder*='age' i], [class*='gender' i]");
         const hasGeneralOnly = c.querySelector("input[name*='email' i], input[name*='pincode' i], input[name*='address' i]") && !hasPilgrim;
         return !hasGeneralOnly;
     });
     // Keep only the innermost containers to prevent parent wrappers from duplicating rows
     const rowContainers = candidateContainers.filter(c => !candidateContainers.some(other => other !== c && c.contains(other)));
 
-    const fnames = Array.from(document.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']"));
+    const fnames = Array.from(document.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[name='gruhasthaName'], input[id='name'], input[id='fname']"));
     const ages = Array.from(document.querySelectorAll("input[name='age'], input[id='age']"));
-    const genders = Array.from(document.querySelectorAll("select[name='gender'], input[name='gender'], input[id='gender']"));
+    const genders = Array.from(document.querySelectorAll("select[name='gender'], input[name='gender'], input[id='gender'], [role='combobox']"));
     const proofTypes = Array.from(document.querySelectorAll("select[name='photoIdType'], select[name='idProofType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType'], input[id='photoIdType']"));
     const idNumbers = Array.from(document.querySelectorAll("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']"));
 
@@ -995,18 +1039,7 @@ async function fillTtdFormInMainWorld(profiles) {
             if (isAadhaar && cleanId.length === 12) {
                 let cleanCurrent = currentVal.replace(/\D/g, "");
                 if (cleanCurrent.length !== 12) {
-                    // Re-enforce value directly on element and dispatch input/change
-                    const proto = Object.getPrototypeOf(idInput);
-                    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
-                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-                    if (setter) setter.call(idInput, cleanId);
-                    else idInput.value = cleanId;
-
-                    if (idInput._valueTracker) idInput._valueTracker.setValue(cleanId);
-                    idInput.dispatchEvent(new Event("input", { bubbles: true }));
-                    idInput.dispatchEvent(new Event("change", { bubbles: true }));
-                    idInput.dispatchEvent(new Event("blur", { bubbles: true }));
-
+                    updateReactInput(idInput, cleanId);
                     await wait(40);
                     cleanCurrent = (idInput.value || "").replace(/\D/g, "");
                 }
