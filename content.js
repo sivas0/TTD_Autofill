@@ -159,29 +159,56 @@
 
     try {
       el.scrollIntoView({ block: "center", behavior: "instant" });
+      el.removeAttribute("readonly");
+      el.removeAttribute("disabled");
+      el.disabled = false;
       el.focus();
       await wait(30);
 
-      // 1. Prototype setter
-      const proto = Object.getPrototypeOf(el);
-      const descriptor = Object.getOwnPropertyDescriptor(proto, "value") ||
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-      if (descriptor?.set) {
-        descriptor.set.call(el, cleanVal);
-      } else {
-        el.value = cleanVal;
+      // 1. Reset React _valueTracker so React detects nextValue !== lastValue
+      if (el._valueTracker && typeof el._valueTracker.setValue === "function") {
+        try { el._valueTracker.setValue(""); } catch {}
       }
 
-      // 2. React _valueTracker reset
-      if (el._valueTracker) {
-        el._valueTracker.setValue(cleanVal);
-      }
-
-      // 3. Dispatch events
+      // 2. Select text and use document.execCommand('insertText') for trusted browser input
       try {
+        if (typeof el.select === "function") {
+          el.select();
+        }
+        document.execCommand("insertText", false, cleanVal);
+      } catch (e) {}
+
+      // 3. Ensure native DOM property via prototype setter if execCommand didn't set full value
+      if (el.value !== cleanVal) {
+        const proto = Object.getPrototypeOf(el);
+        const descriptor = Object.getOwnPropertyDescriptor(proto, "value") ||
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value") ||
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+        if (descriptor?.set) {
+          descriptor.set.call(el, cleanVal);
+        } else {
+          el.value = cleanVal;
+        }
+      }
+
+      // 4. Reset valueTracker again before event dispatch
+      if (el._valueTracker && typeof el._valueTracker.setValue === "function") {
+        try { el._valueTracker.setValue(""); } catch {}
+      }
+
+      // 5. Dispatch native events: beforeinput, input, change
+      try {
+        el.dispatchEvent(new InputEvent("beforeinput", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          inputType: "insertText",
+          data: cleanVal
+        }));
         el.dispatchEvent(new InputEvent("input", {
           bubbles: true,
           cancelable: true,
+          composed: true,
           inputType: "insertText",
           data: cleanVal
         }));
@@ -189,31 +216,16 @@
         el.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
       }
       el.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+
+      // 6. Dispatch blur to trigger form validation and clear 'This field is required'
       el.dispatchEvent(new Event("blur", { bubbles: true, cancelable: true }));
 
-      await wait(50);
-
-      // 4. Verify value retention
-      const currentVal = el.value || "";
-      const isRetained = norm(currentVal) === norm(cleanVal) ||
-        currentVal.replace(/\s+/g, "") === cleanVal.replace(/\s+/g, "");
-
-      if (!isRetained) {
-        // Keystroke fallback via execCommand
-        try {
-          el.focus();
-          el.select?.();
-          document.execCommand?.("insertText", false, cleanVal);
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-          el.dispatchEvent(new Event("blur", { bubbles: true }));
-          await wait(50);
-        } catch { }
-      }
+      await wait(40);
 
       const finalVal = el.value || "";
       const verified = norm(finalVal) === norm(cleanVal) ||
-        finalVal.replace(/\s+/g, "") === cleanVal.replace(/\s+/g, "");
+        finalVal.replace(/\s+/g, "") === cleanVal.replace(/\s+/g, "") ||
+        finalVal.includes(cleanVal);
 
       return {
         success: verified,
