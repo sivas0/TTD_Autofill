@@ -70,13 +70,13 @@
   // PILGRIM ROW DETECTION
   // -------------------------------------------------------------
   function detectPilgrimRows() {
-    // Priority 1: Direct TTD React inputs: name="fname"
-    const fnames = Array.from(document.querySelectorAll("input[name='fname'], input[id='fname']")).filter(visible);
+    // Priority 1: Direct TTD React inputs: name="name" or name="fname"
+    const fnames = Array.from(document.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']")).filter(visible);
     if (fnames.length > 0) {
       const ages = Array.from(document.querySelectorAll("input[name='age'], input[id='age']")).filter(visible);
       const genders = Array.from(document.querySelectorAll("input[name='gender'], input[id='gender']")).filter(visible);
-      const proofTypes = Array.from(document.querySelectorAll("input[name='photoIdType'], input[name='idProofType'], input[id='photoIdType']")).filter(visible);
-      const idNumbers = Array.from(document.querySelectorAll("input[name='idProofNumber'], input[id='idProofNumber']")).filter(visible);
+      const proofTypes = Array.from(document.querySelectorAll("input[name='photoIdType'], input[name='idProofType'], input[name='idType'], input[id='photoIdType']")).filter(visible);
+      const idNumbers = Array.from(document.querySelectorAll("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']")).filter(visible);
 
       return fnames.map((fnameInput, index) => {
         const rowContainer = fnameInput.closest("tr, [class*='card'], .card, [class*='row'], .row, form, section") ||
@@ -88,15 +88,16 @@
           nameEl: fnameInput,
           ageEl: ages[index] || rowContainer.querySelector("input[name='age'], input[id='age']"),
           genderEl: genders[index] || rowContainer.querySelector("input[name='gender'], input[id='gender']"),
-          idProofEl: proofTypes[index] || rowContainer.querySelector("input[name='photoIdType'], input[name='idProofType'], input[id='photoIdType']"),
-          idNumberEl: idNumbers[index] || rowContainer.querySelector("input[name='idProofNumber'], input[id='idProofNumber']")
+          idProofEl: proofTypes[index] || rowContainer.querySelector("input[name='photoIdType'], input[name='idProofType'], input[name='idType'], input[id='photoIdType']"),
+          idNumberEl: idNumbers[index] || rowContainer.querySelector("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']")
         };
       });
     }
 
-    // Priority 2: Angular or generic card/row containers
+    // Priority 2: Mobile containers, Angular, or generic card/row containers
     const candidateContainers = Array.from(
       document.querySelectorAll(
+        ".ptWmAW_mobileContainer, [class*='mobileContainer'], .jYni7G_grid-container > div, " +
         "[formarrayname] > div, [formarrayname] > mat-card, " +
         ".pilgrim-row, .pilgrim-card, mat-card, .mat-mdc-card, .card, tr"
       )
@@ -504,6 +505,9 @@
     if (p0) {
       const generalFieldConfigs = [
         { key: "email", val: p0.email, descTerms: ["email", "emailid"] },
+        { key: "mobile", val: p0.mobile, descTerms: ["mobile", "phone", "contact"] },
+        { key: "gothram", val: p0.gothram, descTerms: ["gothram", "gotram", "gotra", "gothra"] },
+        { key: "address", val: p0.address, descTerms: ["address", "street"] },
         { key: "city", val: p0.city, descTerms: ["city", "town"] },
         { key: "state", val: p0.state, descTerms: ["state", "province"] },
         { key: "country", val: p0.country || "India", descTerms: ["country"] },

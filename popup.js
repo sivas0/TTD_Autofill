@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const keys = ["name", "age", "gender", "defaultId", "idNumber", "email", "city", "state", "country", "pincode"];
+const keys = ["name", "age", "gender", "defaultId", "idNumber", "email", "mobile", "gothram", "address", "city", "state", "country", "pincode"];
 const norm = s => String(s || "").replace(/\*/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 let profiles = [], selectedId = "", selectedProfiles = [];
 
@@ -11,6 +11,9 @@ const blank = () => ({
     defaultId: "Aadhaar Card",
     idNumber: "",
     email: "",
+    mobile: "",
+    gothram: "",
+    address: "",
     city: "",
     state: "",
     country: "India",
@@ -27,6 +30,9 @@ function fromOld(p) {
         defaultId: String(p.defaultId || p.idType || p.photoIdType || "Aadhaar Card").trim(),
         idNumber: String(p.idNumber || p.idProofNumber || p.aadhar || p.aadhaar || p.passport || "").trim(),
         email: String(p.email || p.emailId || "").trim(),
+        mobile: String(p.mobile || p.mobileNumber || p.phone || "").trim(),
+        gothram: String(p.gothram || p.gotram || p.gotra || "").trim(),
+        address: String(p.address || p.addressLine1 || p.address1 || "").trim(),
         city: String(p.city || "").trim(),
         state: String(p.state || "").trim(),
         country: String(p.country || "India").trim(),
@@ -144,14 +150,30 @@ function setStatus(text, type = "normal") {
 }
 
 function checkTtdUrl(urlStr) {
-    if (!urlStr) return { isTtd: false, isPilgrim: false, path: "" };
+    if (!urlStr) return { isTtd: false, isPilgrim: false, isLocalTest: false, path: "" };
     try {
         const u = new URL(urlStr);
-        const isTtd = u.hostname === "ttdevasthanams.ap.gov.in" || u.hostname.endsWith(".ttdevasthanams.ap.gov.in");
-        const isPilgrim = isTtd && (u.pathname.includes("pilgrim-details") || u.hash.includes("pilgrim-details"));
-        return { isTtd, isPilgrim, path: u.pathname + u.search + u.hash };
+        const isLocalTest = u.pathname.includes("test_page") || u.hostname === "localhost" || u.protocol === "file:" || u.protocol === "chrome-extension:";
+        const isTtd = u.hostname === "ttdevasthanams.ap.gov.in" || u.hostname.endsWith(".ttdevasthanams.ap.gov.in") || isLocalTest;
+        const full = (u.pathname + u.search + u.hash).toLowerCase();
+        // Supports all TTD booking types: Special Entry Darshan, Arjitha Seva, Virtual Seva, Angapradakshinam, Srivani, Dip, etc.
+        const isPilgrim = isLocalTest || (isTtd && (
+            full.includes("pilgrim") ||
+            full.includes("seva") ||
+            full.includes("darshan") ||
+            full.includes("sed") ||
+            full.includes("anga") ||
+            full.includes("virtual") ||
+            full.includes("slot") ||
+            full.includes("book") ||
+            full.includes("dip") ||
+            full.includes("srivani") ||
+            full.includes("accommodation") ||
+            u.pathname.length > 1
+        ));
+        return { isTtd, isPilgrim, isLocalTest, path: u.pathname + u.search + u.hash };
     } catch {
-        return { isTtd: false, isPilgrim: false, path: "" };
+        return { isTtd: false, isPilgrim: false, isLocalTest: false, path: "" };
     }
 }
 
@@ -279,7 +301,7 @@ function showDiagnostics(diag) {
     }
 
     let text = `Tab URL Match: ${diag.urlMatch ? "Yes" : "No"}\n`;
-    text += `Engine: Connected (v3.2.1)\n`;
+    text += `Engine: Connected (v3.3.0)\n`;
     text += `Pilgrim Rows on Page: ${diag.rowsDetected ?? "?"}\n`;
     text += `Pilgrim Rows Requested: ${diag.rowsRequested ?? "?"}\n`;
     text += `Fields Verified: ${diag.fieldsVerified ?? 0}\n`;
@@ -334,6 +356,9 @@ function copySelectedProfilesToClipboard(rows) {
     const p0 = rows[0];
     text += "--- General Details ---\n";
     text += `Email: ${p0.email || ""}\n`;
+    if (p0.mobile) text += `Mobile: ${p0.mobile}\n`;
+    if (p0.gothram) text += `Gothram: ${p0.gothram}\n`;
+    if (p0.address) text += `Address: ${p0.address}\n`;
     text += `City: ${p0.city || ""}\n`;
     text += `State: ${p0.state || ""}\n`;
     text += `Country: ${p0.country || "India"}\n`;
@@ -414,6 +439,9 @@ $("exportBtn").addEventListener("click", () => {
         defaultId: p.defaultId || "Aadhaar Card",
         idNumber: p.idNumber || "",
         email: p.email || "",
+        mobile: p.mobile || "",
+        gothram: p.gothram || "",
+        address: p.address || "",
         city: p.city || "",
         state: p.state || "",
         country: p.country || "India",
@@ -693,21 +721,89 @@ async function fillTtdFormInMainWorld(profiles) {
         return updatedViaFiber || input.value === cleanVal;
     }
 
+    function updateSelectOrInput(el, val) {
+        if (!el || val == null) return false;
+        if (el.tagName === "SELECT") {
+            const targetNorm = norm(val);
+            const options = Array.from(el.options);
+            let match = options.find(o => norm(o.value) === targetNorm || norm(o.text) === targetNorm);
+            if (!match) match = options.find(o => norm(o.text).includes(targetNorm) || norm(o.value).includes(targetNorm));
+            if (!match && (targetNorm.includes("aadha") || targetNorm.includes("aadhar"))) {
+                match = options.find(o => norm(o.text).includes("aadha") || norm(o.value).includes("aadha"));
+            }
+            if (match) {
+                const proto = Object.getPrototypeOf(el);
+                const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
+                    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+                if (setter) setter.call(el, match.value);
+                else el.value = match.value;
+                el.selectedIndex = match.index;
+                el.dispatchEvent(new Event("input", { bubbles: true }));
+                el.dispatchEvent(new Event("change", { bubbles: true }));
+                el.dispatchEvent(new Event("blur", { bubbles: true }));
+                return true;
+            }
+            return false;
+        }
+        return updateReactInput(el, val);
+    }
+
+    function findInputByLabel(scope, ...keywords) {
+        if (!scope) scope = document;
+        const labels = Array.from(scope.querySelectorAll("label, [class*='label'], mat-label")).filter(el => {
+            const txt = (el.textContent || "").trim().toLowerCase();
+            if (!txt || txt.length > 50) return false;
+            return keywords.some(kw => txt === kw || txt.startsWith(kw) || txt.includes(kw));
+        });
+        for (const lbl of labels) {
+            const forId = lbl.getAttribute("for");
+            if (forId) {
+                const el = document.getElementById(forId);
+                if (el && (el.tagName === "INPUT" || el.tagName === "SELECT")) return el;
+            }
+            const inner = lbl.querySelector("input, select");
+            if (inner) return inner;
+            const parent = lbl.parentElement;
+            if (parent) {
+                const sibling = parent.querySelector("input, select");
+                if (sibling && sibling !== lbl) return sibling;
+            }
+        }
+        return null;
+    }
+
     const rowsCount = Math.min(6, profiles.length);
     const rowSummaries = [];
     const unfilledErrors = [];
 
-    const fnames = Array.from(document.querySelectorAll("input[name='fname'], input[id='fname']"));
-    const ages = Array.from(document.querySelectorAll("input[name='age'], input[id='age']"));
-    const genders = Array.from(document.querySelectorAll("input[name='gender'], input[id='gender']"));
-    const proofTypes = Array.from(document.querySelectorAll("input[name='photoIdType'], input[name='idProofType'], input[id='photoIdType']"));
+    // Detect row containers (Mobile: .ptWmAW_mobileContainer; Desktop: [class*='grid-container'] > div, tr, card, etc.)
+    let candidateContainers = Array.from(document.querySelectorAll(
+        ".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='pilgrimContainer'], [class*='sevakContainer'], [class*='grid-container'] > div, tr.pilgrim-row, .card, [class*='card']"
+    )).filter(c => {
+        if (!c.querySelector("input, select, [role='combobox']")) return false;
+        // Exclude sections that are purely general/address details without any pilgrim fields
+        const hasPilgrim = c.querySelector("input[name*='name' i], input[name*='fname' i], input[name*='age' i], select[name*='gender' i], select[name*='id' i], input[name*='id' i], input[placeholder*='name' i], input[placeholder*='age' i]");
+        const hasGeneralOnly = c.querySelector("input[name*='email' i], input[name*='pincode' i], input[name*='address' i]") && !hasPilgrim;
+        return !hasGeneralOnly;
+    });
+    // Keep only the innermost containers to prevent parent wrappers from duplicating rows
+    const rowContainers = candidateContainers.filter(c => !candidateContainers.some(other => other !== c && c.contains(other)));
 
-    const detectedRows = Math.max(fnames.length, ages.length, genders.length, proofTypes.length, 1);
+    const fnames = Array.from(document.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']"));
+    const ages = Array.from(document.querySelectorAll("input[name='age'], input[id='age']"));
+    const genders = Array.from(document.querySelectorAll("select[name='gender'], input[name='gender'], input[id='gender']"));
+    const proofTypes = Array.from(document.querySelectorAll("select[name='photoIdType'], select[name='idProofType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType'], input[id='photoIdType']"));
+    const idNumbers = Array.from(document.querySelectorAll("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']"));
+
+    const detectedRows = Math.max(rowContainers.length, fnames.length, ages.length, genders.length, proofTypes.length, idNumbers.length, 1);
 
     // PASS 1: Name, Age, Gender Dropdown, and Photo ID Type Dropdown
     for (let i = 0; i < rowsCount; i++) {
         const p = profiles[i];
         const rowNum = i + 1;
+        const container = rowContainers[i] || null;
+        const cInputs = container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")) : [];
+
         const summary = {
             row: rowNum,
             name: p.name || `Pilgrim ${rowNum}`,
@@ -716,7 +812,21 @@ async function fillTtdFormInMainWorld(profiles) {
         };
 
         // 1. Name
-        const fnameInput = document.querySelector(`input[name='fname'][id='${i}']`) || fnames[i];
+        const fnameInput = (container && (
+            container.querySelector("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']") ||
+            findInputByLabel(container, "name", "pilgrim name") ||
+            container.querySelector("input[placeholder*='name' i]") ||
+            cInputs[0]
+        )) ||
+            document.querySelector(`input[name='name'][id='${i}']`) ||
+            document.querySelector(`input[name='fname'][id='${i}']`) ||
+            document.querySelector(`input[name='fName${i}']`) ||
+            document.querySelector(`input[name='name${i}']`) ||
+            document.querySelectorAll("input[name='name']")[i] ||
+            document.querySelectorAll("input[name='fname']")[i] ||
+            document.querySelectorAll("input[name='fName']")[i] ||
+            document.querySelectorAll("input[name='pilgrimName']")[i] ||
+            fnames[i];
         if (fnameInput && p.name) {
             summary.fields.name = updateReactInput(fnameInput, p.name);
         } else if (!p.name) {
@@ -726,7 +836,14 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         // 2. Age
-        const ageInput = document.querySelector(`input[name='age'][id='${i}']`) || ages[i];
+        const ageInput = (container && (
+            container.querySelector("input[name='age'], input[id='age']") ||
+            findInputByLabel(container, "age") ||
+            container.querySelector("input[placeholder*='age' i]") ||
+            cInputs[1]
+        )) ||
+            document.querySelector(`input[name='age'][id='${i}']`) ||
+            ages[i];
         if (ageInput && p.age) {
             const cleanAge = String(p.age).replace(/\D/g, "");
             summary.fields.age = updateReactInput(ageInput, cleanAge);
@@ -737,14 +854,27 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         // 3. Gender Dropdown
-        const genderInput = document.querySelector(`input[name='gender'][id='${i}']`) ||
+        const genderInput = (container && (
+            container.querySelector("select[name='gender'], select[id='gender'], input[name='gender'], input[id='gender'], [role='combobox']") ||
+            findInputByLabel(container, "gender")
+        )) ||
+            document.querySelector(`select[name='gender'][id='${i}']`) ||
+            document.querySelector(`input[name='gender'][id='${i}']`) ||
+            document.querySelectorAll("select[name='gender']")[i] ||
             document.querySelectorAll("input[name='gender']")[i] ||
             genders[i];
         const wantedGender = p.gender || "Male";
-        const gInfo = findDropdownInfo(genderInput, "gender", i);
         let selGender = null;
-        if (gInfo) {
-            selGender = selectDropdownItem(gInfo, wantedGender);
+        if (genderInput && genderInput.tagName === "SELECT") {
+            if (updateSelectOrInput(genderInput, wantedGender)) {
+                selGender = wantedGender;
+            }
+        }
+        if (!selGender && genderInput) {
+            const gInfo = findDropdownInfo(genderInput, "gender", i);
+            if (gInfo) {
+                selGender = selectDropdownItem(gInfo, wantedGender);
+            }
         }
         if (!selGender && genderInput) {
             selGender = await selectDropdownViaDom(genderInput, wantedGender);
@@ -752,22 +882,35 @@ async function fillTtdFormInMainWorld(profiles) {
         if (selGender) {
             summary.fields.gender = selGender;
         } else if (genderInput) {
-            updateReactInput(genderInput, wantedGender);
+            updateSelectOrInput(genderInput, wantedGender);
             summary.fields.gender = wantedGender;
         } else {
             summary.errors.push("Gender dropdown not found on page");
         }
 
         // 4. Photo ID Type Dropdown
-        const proofInput = document.querySelector(`input[name='photoIdType'][id='${i}']`) ||
+        const proofInput = (container && (
+            container.querySelector("select[name='photoIdType'], select[name='idProofType'], select[name='idType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType']") ||
+            findInputByLabel(container, "photo id", "id proof", "proof")
+        )) ||
+            document.querySelector(`select[name='photoIdType'][id='${i}']`) ||
+            document.querySelector(`input[name='photoIdType'][id='${i}']`) ||
             document.querySelector(`input[name='idProofType'][id='${i}']`) ||
+            document.querySelectorAll("select[name='photoIdType'], select[name='idProofType']")[i] ||
             document.querySelectorAll("input[name='photoIdType'], input[name='idProofType']")[i] ||
             proofTypes[i];
         const wantedProof = p.defaultId || "Aadhaar Card";
-        const pInfo = findDropdownInfo(proofInput, "photoIdType", i) || findDropdownInfo(proofInput, "idProofType", i);
         let selProof = null;
-        if (pInfo) {
-            selProof = selectDropdownItem(pInfo, wantedProof);
+        if (proofInput && proofInput.tagName === "SELECT") {
+            if (updateSelectOrInput(proofInput, wantedProof)) {
+                selProof = wantedProof;
+            }
+        }
+        if (!selProof && proofInput) {
+            const pInfo = findDropdownInfo(proofInput, "photoIdType", i) || findDropdownInfo(proofInput, "idProofType", i);
+            if (pInfo) {
+                selProof = selectDropdownItem(pInfo, wantedProof);
+            }
         }
         if (!selProof && proofInput) {
             selProof = await selectDropdownViaDom(proofInput, wantedProof);
@@ -775,7 +918,7 @@ async function fillTtdFormInMainWorld(profiles) {
         if (selProof) {
             summary.fields.idProof = selProof;
         } else if (proofInput) {
-            updateReactInput(proofInput, wantedProof);
+            updateSelectOrInput(proofInput, wantedProof);
             summary.fields.idProof = wantedProof;
         } else {
             summary.errors.push("Photo ID Proof dropdown not found on page");
@@ -793,26 +936,39 @@ async function fillTtdFormInMainWorld(profiles) {
         const summary = rowSummaries[i];
         if (!summary) continue;
 
+        const container = rowContainers[i] || null;
+        const cInputs = container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")) : [];
+        const fnameInputRef = rowSummaries[i]?.fnameInputRef;
+
         const wantedProof = p.defaultId || "Aadhaar Card";
         const isAadhaar = norm(wantedProof).includes("aadha");
 
-        let idInput = document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
-            document.querySelector(`input[name='photoIdNumber'][id='${i}']`) ||
-            document.querySelector(`input[name='idNumber'][id='${i}']`) ||
-            document.querySelectorAll("input[name='idProofNumber']")[i] ||
-            document.querySelectorAll("input[name='photoIdNumber']")[i] ||
-            document.querySelectorAll("input[name*='idProof'], input[name*='photoId']")[i];
-
-        // Wait if still disabled by React
-        let retries = 0;
-        while (idInput?.disabled && retries < 10) {
-            await wait(60);
-            idInput = document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
-                document.querySelector(`input[name='photoIdNumber'][id='${i}']`) ||
+        const getIdInput = () => {
+            return (container && (
+                container.querySelector("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']") ||
+                findInputByLabel(container, "photo id number", "id number", "aadhaar", "card number") ||
+                container.querySelector("input[placeholder*='aadhaar' i], input[placeholder*='id no' i], input[placeholder*='id num' i], input[placeholder*='card no' i]") ||
+                cInputs.find(el => el.id.includes("idNumber") || el.name.includes("idNumber") || el.name.includes("idProof") || el.name.includes("proofId")) ||
+                cInputs[cInputs.length - 1]
+            )) ||
                 document.querySelector(`input[name='idNumber'][id='${i}']`) ||
+                document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
+                document.querySelector(`input[name='photoIdNumber'][id='${i}']`) ||
+                document.querySelector(`input[name='proofId${i}']`) ||
+                document.querySelector(`input[name='idNumber${i}']`) ||
+                document.querySelectorAll("input[name='idNumber']")[i] ||
                 document.querySelectorAll("input[name='idProofNumber']")[i] ||
                 document.querySelectorAll("input[name='photoIdNumber']")[i] ||
-                document.querySelectorAll("input[name*='idProof'], input[name*='photoId']")[i];
+                document.querySelectorAll("input[name='proofId']")[i] ||
+                idNumbers[i];
+        };
+        let idInput = getIdInput();
+
+        // Wait if still disabled by React or loading
+        let retries = 0;
+        while ((!idInput || idInput?.disabled) && retries < 15) {
+            await wait(60);
+            idInput = getIdInput();
             retries++;
         }
 
@@ -877,11 +1033,14 @@ async function fillTtdFormInMainWorld(profiles) {
     const p0 = profiles[0];
     if (p0) {
         const generalFieldConfigs = [
-            { key: "email", val: p0.email, selectors: ["input[name='emailId']", "input[name='email']", "input[id='emailId']"] },
-            { key: "city", val: p0.city, selectors: ["input[name='city']", "input[id='city']"] },
-            { key: "state", val: p0.state, selectors: ["input[name='state']", "input[id='state']"], isDropdown: true },
-            { key: "country", val: p0.country || "India", selectors: ["input[name='country']", "input[id='country']"], isDropdown: true },
-            { key: "pincode", val: p0.pincode, selectors: ["input[name='pincode']", "input[id='pincode']"] }
+            { key: "email", val: p0.email, selectors: ["input[name='emailId']", "input[name='email']", "input[name='pilgrimEmail']", "input[id='emailId']", "input[type='email']"] },
+            { key: "mobile", val: p0.mobile, selectors: ["input[name='mobileNumber']", "input[name='mobile']", "input[name='phone']", "input[name='contactNumber']", "input[id='mobileNumber']", "input[id='mobile']"] },
+            { key: "gothram", val: p0.gothram, selectors: ["input[name='gothram']", "input[name='gotram']", "input[name='gotra']", "input[name='gothra']", "input[name='gothramName']", "input[name='pilgrimGothram']", "input[id='gothram']"] },
+            { key: "address", val: p0.address, selectors: ["input[name='addressLine1']", "input[name='address1']", "input[name='address']", "textarea[name='address']", "input[id='addressLine1']"] },
+            { key: "city", val: p0.city, selectors: ["input[name='city']", "input[name='pilgrimCity']", "input[id='city']"] },
+            { key: "state", val: p0.state, selectors: ["input[name='state']", "input[name='pilgrimState']", "input[id='state']"], isDropdown: true },
+            { key: "country", val: p0.country || "India", selectors: ["input[name='country']", "input[name='pilgrimCountry']", "input[id='country']"], isDropdown: true },
+            { key: "pincode", val: p0.pincode, selectors: ["input[name='pincode']", "input[name='pinCode']", "input[name='pilgrimPincode']", "input[name='postalCode']", "input[id='pincode']"] }
         ];
 
         for (const cfg of generalFieldConfigs) {
@@ -933,9 +1092,9 @@ async function fillTtdFormInMainWorld(profiles) {
     const allSucceeded = unfilledErrors.length === 0 && verifiedCount >= (rowsCount * 5);
     const message = allSucceeded
         ? `Autofill successfully verified ${verifiedCount} fields across ${rowsCount} pilgrim(s)!\nReview the page before proceeding.`
-        : `Autofill completed with notices (${verifiedCount} fields verified).\n` +
+        : `Autofill filled ${verifiedCount} fields successfully.\n` +
         `• Detected ${detectedRows} row(s) on page for ${rowsCount} profile(s).\n` +
-        (unfilledErrors.length ? `• ${unfilledErrors.slice(0, 3).join("\n• ")}` : "• Review highlighted fields.");
+        (unfilledErrors.length ? `• Need check: ${unfilledErrors.slice(0, 2).join("; ")}` : "• Review highlighted fields.");
 
     return {
         success: allSucceeded,
@@ -988,18 +1147,17 @@ async function executeAutofill() {
 
     const tab = await getTtdTab();
     if (!tab) {
-        setStatus("No active TTD tab found. Open ttdevasthanams.ap.gov.in/pilgrim-details, then try again.", "err");
+        setStatus("No active TTD tab found. Open ttdevasthanams.ap.gov.in or click '🧪 Test Form', then try again.", "err");
         return;
     }
 
     const urlCheck = checkTtdUrl(tab.url || tab.pendingUrl);
-    if (!urlCheck.isTtd) {
-        setStatus("Active tab is not TTD. Open ttdevasthanams.ap.gov.in/pilgrim-details, then try again.", "err");
+    if (!urlCheck.isTtd && !urlCheck.isLocalTest) {
+        setStatus("Active tab is not TTD or Test Simulator. Open TTD booking tab or click '🧪 Test Form' above, then try again.", "err");
         return;
     }
-    if (!urlCheck.isPilgrim) {
-        setStatus(`You are on TTD, but not on the Pilgrim Details page (current: ${urlCheck.path || "/"}). Please navigate to the Pilgrim Details step.`, "warn");
-        return;
+    if (!urlCheck.isPilgrim && !urlCheck.isLocalTest) {
+        setStatus(`Note: Current path is ${urlCheck.path || "/"}. Proceeding with autofill on visible fields...`, "normal");
     }
 
     // Ensure content script is running
@@ -1067,6 +1225,10 @@ $("copyFallbackBtn").addEventListener("click", () => {
         .map(s => profiles.find(p => p.id === s.value))
         .filter(Boolean);
     copySelectedProfilesToClipboard(rows.length ? rows : profiles);
+});
+
+$("testPageBtn")?.addEventListener("click", () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL("test_page.html") });
 });
 
 $("popoutBtn")?.addEventListener("click", async () => {

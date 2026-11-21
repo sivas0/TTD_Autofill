@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TTD Pilgrim Details Simulator (Offline Practice Mode)</title>
+  <style>
+    :root {
+      --primary: #6d28d9;
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .banner {
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      color: #fff;
+      padding: 16px 20px;
+      border-radius: 12px;
+      margin-bottom: 24px;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
+    }
+    .banner h1 { font-size: 18px; margin-bottom: 6px; }
+    .banner p { font-size: 13px; opacity: 0.95; }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    .section-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    /* Official TTD Arjitha Seva Container Classes */
+    .jYni7G_mob-container {
+      margin-bottom: 24px;
+    }
+    .jYni7G_heading {
+      font-size: 17px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      display: block;
+    }
+    .jYni7G_grid-container {
+      display: grid;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .ptWmAW_mobileContainer {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .row-badge {
+      display: inline-block;
+      background: #e0e7ff;
+      color: #3730a3;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      margin-bottom: 12px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px 16px;
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+    }
+    .form-group.full {
+      grid-column: 1 / -1;
+    }
+    label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #475569;
+      margin-bottom: 4px;
+    }
+    input, select, textarea {
+      height: 38px;
+      padding: 8px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 13px;
+      color: #0f172a;
+      background: #ffffff;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    textarea { height: 60px; resize: vertical; }
+    input:focus, select:focus, textarea:focus {
+      border-color: #7c3aed;
+      box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
+    }
+    .toggle-bar {
+      margin-bottom: 20px;
+      display: flex;
+      gap: 10px;
+    }
+    .btn {
+      padding: 8px 14px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.active {
+      background: #6d28d9;
+      color: #fff;
+      border-color: #6d28d9;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="banner">
+      <h1>TTD Pilgrim Form Simulator (Offline Practice Mode)</h1>
+      <p>All tickets closed on the live portal? Use this practice page anytime to test autofill, rehearse your booking clicks, and verify all fields without waiting for quotas to open.</p>
+    </div>
+
+    <div class="toggle-bar">
+      <button type="button" class="btn active" id="btnArjitha">Arjitha Seva / Mobile Grid Mode</button>
+      <button type="button" class="btn" id="btnClassic">Classic SED Mode</button>
+      <button type="button" class="btn" id="btnClear" style="margin-left:auto;">Clear All Inputs</button>
+    </div>
+
+    <!-- Main Pilgrim Details Container (Matches TTD DOM) -->
+    <div class="jYni7G_mob-container">
+      <span class="jYni7G_heading">Pilgrim Details</span>
+      
+      <div class="jYni7G_grid-container" id="pilgrimGrid">
+        <!-- Pilgrim 1 -->
+        <div>
+          <div class="ptWmAW_mobileContainer">
+            <span class="row-badge">Pilgrim 1</span>
+            <div class="form-grid">
+              <div class="form-group">
+                <label for="name_0">Name *</label>
+                <input id="name_0" name="name" placeholder="Full name as per ID">
+              </div>
+              <div class="form-group">
+                <label for="age_0">Age *</label>
+                <input id="age_0" name="age" type="number" placeholder="Age">
+              </div>
+              <div class="form-group">
+                <label for="gender_0">Gender *</label>
+                <select id="gender_0" name="gender">
+                  <option value="">Select Gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Transgender">Other</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="photoIdType_0">Photo ID Proof *</label>
+                <select id="photoIdType_0" name="photoIdType">
+                  <option value="">Select ID Proof</option>
+                  <option value="Aadhaar Card">Aadhaar Card</option>
+                  <option value="Passport">Passport</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label for="idNumber_0">Photo ID Number *</label>
+                <input id="idNumber_0" name="idNumber" placeholder="12-digit Aadhaar / Passport No">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pilgrim 2 -->
+        <div>
+          <div class="ptWmAW_mobileContainer">
+            <span class="row-badge">Pilgrim 2</span>
+            <div class="form-grid">
+              <div class="form-group">
+                <label for="name_1">Name *</label>
+                <input id="name_1" name="name" placeholder="Full name as per ID">
+              </div>
+              <div class="form-group">
+                <label for="age_1">Age *</label>
+                <input id="age_1" name="age" type="number" placeholder="Age">
+              </div>
+              <div class="form-group">
+                <label for="gender_1">Gender *</label>
+                <select id="gender_1" name="gender">
+                  <option value="">Select Gender</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Transgender">Other</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="photoIdType_1">Photo ID Proof *</label>
+                <select id="photoIdType_1" name="photoIdType">
+                  <option value="">Select ID Proof</option>
+                  <option value="Aadhaar Card">Aadhaar Card</option>
+                  <option value="Passport">Passport</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label for="idNumber_1">Photo ID Number *</label>
+                <input id="idNumber_1" name="idNumber" placeholder="12-digit Aadhaar / Passport No">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- General Details / Virtual Seva Delivery -->
+      <span class="jYni7G_heading" style="margin-top:24px;">General Details / Delivery Address</span>
+      <div class="ptWmAW_mobileContainer">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="email">Email *</label>
+            <input id="email" name="email" type="email" placeholder="devotee@example.com">
+          </div>
+          <div class="form-group">
+            <label for="mobile">Mobile Number</label>
+            <input id="mobile" name="mobileNumber" placeholder="10-digit mobile">
+          </div>
+          <div class="form-group">
+            <label for="gothram">Gothram (Seva / Virtual)</label>
+            <input id="gothram" name="gothram" placeholder="e.g. Kasyapa">
+          </div>
+          <div class="form-group">
+            <label for="city">City / Town *</label>
+            <input id="city" name="city" placeholder="City">
+          </div>
+          <div class="form-group full">
+            <label for="address">Postal Address (Virtual Seva Prasad Delivery)</label>
+            <input id="address" name="addressLine1" placeholder="Door No, Street">
+          </div>
+          <div class="form-group">
+            <label for="state">State *</label>
+            <input id="state" name="state" placeholder="State">
+          </div>
+          <div class="form-group">
+            <label for="country">Country *</label>
+            <input id="country" name="country" value="India">
+          </div>
+          <div class="form-group full">
+            <label for="pincode">Pincode *</label>
+            <input id="pincode" name="pincode" placeholder="6-digit pincode">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.getElementById("btnClear").addEventListener("click", () => {
+      document.querySelectorAll("input, select").forEach(el => {
+        if (el.id !== "country") el.value = "";
+      });
+    });
+
+    document.getElementById("btnArjitha").addEventListener("click", () => {
+      document.getElementById("btnArjitha").classList.add("active");
+      document.getElementById("btnClassic").classList.remove("active");
+      document.querySelectorAll("input[name='fname']").forEach(el => el.name = "name");
+      document.querySelectorAll("input[name='idProofNumber']").forEach(el => el.name = "idNumber");
+    });
+
+    document.getElementById("btnClassic").addEventListener("click", () => {
+      document.getElementById("btnClassic").classList.add("active");
+      document.getElementById("btnArjitha").classList.remove("active");
+      document.querySelectorAll("input[name='name']").forEach(el => el.name = "fname");
+      document.querySelectorAll("input[name='idNumber']").forEach(el => el.name = "idProofNumber");
+    });
+  </script>
+</body>
+</html>

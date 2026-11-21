@@ -281,18 +281,23 @@
     <div>
       <div class="title-row">
         <h1>TTD Pilgrim Autofill</h1>
-        <span class="version-badge">v3.2.3</span>
+        <span class="version-badge">v3.3.0</span>
       </div>
       <p class="subtitle">Assign saved profiles and autofill pilgrim details.</p>
     </div>
-    <button type="button" id="popoutBtn" class="popout-btn" title="Open in separate window so it stays open when clicking the webpage">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-        <polyline points="15 3 21 3 21 9"></polyline>
-        <line x1="10" y1="14" x2="21" y2="3"></line>
-      </svg>
-      <span>Pin / Pop out</span>
-    </button>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button type="button" id="testPageBtn" class="popout-btn" style="background:#f1f5f9;color:#475569;border-color:#cbd5e1;" title="Open offline practice simulator to test autofill anytime">
+        <span>🧪 Test Form</span>
+      </button>
+      <button type="button" id="popoutBtn" class="popout-btn" title="Open in separate window so it stays open when clicking the webpage">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+          <polyline points="15 3 21 3 21 9"></polyline>
+          <line x1="10" y1="14" x2="21" y2="3"></line>
+        </svg>
+        <span>Pin</span>
+      </button>
+    </div>
   </div>
 
   <!-- Pilgrims to Fill Card (Moved to top for rapid workflow) -->
@@ -371,6 +376,18 @@
       <div class="full">
         <label for="email">Email *</label>
         <input id="email" type="email" autocomplete="off" placeholder="name@example.com">
+      </div>
+      <div>
+        <label for="mobile">Mobile Number</label>
+        <input id="mobile" inputmode="tel" autocomplete="off" placeholder="10-digit mobile">
+      </div>
+      <div>
+        <label for="gothram">Gothram (Seva / Virtual)</label>
+        <input id="gothram" autocomplete="off" placeholder="e.g. Kasyapa / Bharadwaja">
+      </div>
+      <div class="full">
+        <label for="address">Address (Virtual Seva delivery)</label>
+        <input id="address" autocomplete="off" placeholder="Door No, Street, Landmark">
       </div>
       <div>
         <label for="city">City *</label>

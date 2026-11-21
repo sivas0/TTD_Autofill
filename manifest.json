@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TTD Pilgrim Autofill Local",
-  "version": "3.2.3",
+  "version": "3.3.0",
   "description": "Save pilgrim profiles locally and autofill the TTD pilgrim details form.",
   "permissions": [
     "storage",
@@ -10,7 +10,18 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://ttdevasthanams.ap.gov.in/*"
+    "https://ttdevasthanams.ap.gov.in/*",
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "test_page.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
   ],
   "action": {
     "default_title": "TTD Pilgrim Autofill",
