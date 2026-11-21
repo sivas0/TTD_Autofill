@@ -674,12 +674,16 @@ async function fillTtdFormInMainWorld(profiles) {
         const cleanVal = String(val).trim();
 
         input.removeAttribute("readonly");
+        input.removeAttribute("disabled");
+        input.disabled = false;
         try { input.focus(); } catch (e) { }
 
         // 1. Reset React's internal _valueTracker so React detects nextValue !== lastValue and triggers onChange
         const tracker = input._valueTracker;
-        if (tracker) {
-            tracker.setValue(cleanVal ? "" : "__diff__");
+        if (tracker && typeof tracker.setValue === "function") {
+            try {
+                tracker.setValue(cleanVal ? "" : "__diff__");
+            } catch (e) { }
         }
 
         // 2. Set the native DOM property via prototype setter (bypassing React's wrapper)
@@ -694,23 +698,11 @@ async function fillTtdFormInMainWorld(profiles) {
             input.value = cleanVal;
         }
 
-        // 3. Dispatch native input events with composed & bubbles for React 18 / Next.js synthetic listeners
-        try {
-            input.dispatchEvent(new InputEvent("input", {
-                bubbles: true,
-                cancelable: true,
-                composed: true,
-                inputType: "insertReplacementText",
-                data: cleanVal
-            }));
-        } catch (e) {
-            input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-        }
+        // 3. Dispatch native input & change events for React 18 / Next.js synthetic listeners
         input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
         input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
 
-        // 4. Directly notify React Fiber and __reactProps$ handlers with the actual DOM input
-        let updatedViaReact = false;
+        // 4. Directly notify React component's own onChange handler if available on this input
         const syntheticEvent = {
             target: input,
             currentTarget: input,
@@ -731,40 +723,16 @@ async function fillTtdFormInMainWorld(profiles) {
             if (typeof reactProps.onChange === "function") {
                 try {
                     reactProps.onChange(syntheticEvent);
-                    updatedViaReact = true;
                 } catch (err) { }
             }
             if (typeof reactProps.onInput === "function") {
                 try {
                     reactProps.onInput(syntheticEvent);
-                    updatedViaReact = true;
                 } catch (err) { }
             }
         }
 
-        const fiber = getFiber(input);
-        let curr = fiber;
-        while (curr) {
-            const props = curr.memoizedProps;
-            if (props && props !== reactProps) {
-                if (typeof props.onChange === "function") {
-                    try {
-                        props.onChange(syntheticEvent);
-                        updatedViaReact = true;
-                    } catch (err) { }
-                }
-                if (typeof props.onInput === "function") {
-                    try {
-                        props.onInput(syntheticEvent);
-                        updatedViaReact = true;
-                    } catch (err) { }
-                }
-            }
-            if (updatedViaReact) break;
-            curr = curr.return;
-        }
-
-        return input.value === cleanVal || updatedViaReact;
+        return input.value === cleanVal;
     }
 
     function updateSelectOrInput(el, val) {
@@ -892,6 +860,7 @@ async function fillTtdFormInMainWorld(profiles) {
         } else {
             summary.errors.push("Name field not found on page");
         }
+        summary.fnameInput = fnameInput;
 
         // 2. Age
         const ageInput = (container && (
@@ -910,6 +879,7 @@ async function fillTtdFormInMainWorld(profiles) {
         } else {
             summary.errors.push("Age field not found on page");
         }
+        summary.ageInput = ageInput;
 
         // 3. Gender Dropdown
         const genderInput = (container && (
@@ -986,7 +956,7 @@ async function fillTtdFormInMainWorld(profiles) {
     }
 
     // PASS 1.5: DELAY FOR REACT TO COMMIT STATE AND UN-DISABLE ID NUMBER
-    await wait(250);
+    await wait(300);
 
     // PASS 2: Photo ID Number (strictly preserving 12 digits for Aadhaar)
     for (let i = 0; i < rowsCount; i++) {
@@ -1000,12 +970,22 @@ async function fillTtdFormInMainWorld(profiles) {
         const wantedProof = p.defaultId || "Aadhaar Card";
         const isAadhaar = norm(wantedProof).includes("aadha");
 
-        const isTextInput = (el) => el && el.tagName === "INPUT" && el.type !== "hidden" && el.type !== "checkbox" && el.type !== "radio";
+        const isIdNumberInput = (el) => {
+            if (!el || el.tagName !== "INPUT") return false;
+            const type = (el.type || "text").toLowerCase();
+            if (type === "hidden" || type === "checkbox" || type === "radio" || type === "submit" || type === "button") return false;
+            const name = (el.name || "").toLowerCase();
+            const id = (el.id || "").toLowerCase();
+            const role = (el.getAttribute("role") || "").toLowerCase();
+            if (name.includes("type") || id.includes("type") || role === "combobox") return false;
+            if (name.includes("fname") || name.includes("age") || id.includes("age")) return false;
+            return true;
+        };
 
         const getIdInput = () => {
             const candidates = [
                 container ? container.querySelector("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber'], input[id='photoIdNumber']") : null,
-                container ? findInputByLabel(container, "photo id number", "id number", "aadhaar", "card number") : null,
+                container ? findInputByLabel(container, "photo id number", "id number", "card number") : null,
                 container ? container.querySelector("input[placeholder*='aadhaar' i], input[placeholder*='id no' i], input[placeholder*='id num' i], input[placeholder*='card no' i]") : null,
                 container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")).find(el => el.id.includes("idNumber") || el.name.includes("idNumber") || el.name.includes("idProof") || el.name.includes("photoIdNumber") || el.name.includes("proofId")) : null,
                 document.querySelector(`input[name='idNumber'][id='${i}']`),
@@ -1017,11 +997,10 @@ async function fillTtdFormInMainWorld(profiles) {
                 document.querySelectorAll("input[name='idProofNumber']")[i],
                 document.querySelectorAll("input[name='photoIdNumber']")[i],
                 document.querySelectorAll("input[name='proofId']")[i],
-                idNumbers[i],
-                container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")).pop() : null
+                idNumbers[i]
             ];
             for (const c of candidates) {
-                if (isTextInput(c)) {
+                if (isIdNumberInput(c) && c !== summary.fnameInput && c !== summary.ageInput) {
                     return c;
                 }
             }
@@ -1286,6 +1265,10 @@ $("copyFallbackBtn").addEventListener("click", () => {
 
 $("testPageBtn")?.addEventListener("click", () => {
     chrome.tabs.create({ url: chrome.runtime.getURL("test_page.html") });
+});
+
+$("reloadExtBtn")?.addEventListener("click", () => {
+    chrome.runtime.reload();
 });
 
 $("popoutBtn")?.addEventListener("click", async () => {
