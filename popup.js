@@ -528,11 +528,11 @@ async function fillTtdFormInMainWorld(profiles) {
             if (!props) return null;
             const list = Array.isArray(props.list) ? props.list :
                 Array.isArray(props.options) ? props.options :
-                Array.isArray(props.items) ? props.items : null;
+                    Array.isArray(props.items) ? props.items : null;
             const callback = typeof props.selectedItem === "function" ? props.selectedItem :
                 typeof props.onSelect === "function" ? props.onSelect :
-                typeof props.onChange === "function" ? props.onChange :
-                typeof props.handleSelect === "function" ? props.handleSelect : null;
+                    typeof props.onChange === "function" ? props.onChange :
+                        typeof props.handleSelect === "function" ? props.handleSelect : null;
             if (list && callback) return { list, callback };
             return null;
         };
@@ -711,18 +711,32 @@ async function fillTtdFormInMainWorld(profiles) {
 
         // 4. Directly notify React Fiber and __reactProps$ handlers with the actual DOM input
         let updatedViaReact = false;
+        const syntheticEvent = {
+            target: input,
+            currentTarget: input,
+            nativeEvent: new Event("input"),
+            bubbles: true,
+            cancelable: true,
+            defaultPrevented: false,
+            isTrusted: true,
+            preventDefault: () => { },
+            stopPropagation: () => { },
+            stopImmediatePropagation: () => { },
+            persist: () => { }
+        };
+
         const reactPropsKey = Object.keys(input).find(k => k.startsWith("__reactProps$"));
         const reactProps = reactPropsKey ? input[reactPropsKey] : null;
         if (reactProps) {
             if (typeof reactProps.onChange === "function") {
                 try {
-                    reactProps.onChange({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                    reactProps.onChange(syntheticEvent);
                     updatedViaReact = true;
                 } catch (err) { }
             }
             if (typeof reactProps.onInput === "function") {
                 try {
-                    reactProps.onInput({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                    reactProps.onInput(syntheticEvent);
                     updatedViaReact = true;
                 } catch (err) { }
             }
@@ -735,13 +749,13 @@ async function fillTtdFormInMainWorld(profiles) {
             if (props && props !== reactProps) {
                 if (typeof props.onChange === "function") {
                     try {
-                        props.onChange({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                        props.onChange(syntheticEvent);
                         updatedViaReact = true;
                     } catch (err) { }
                 }
                 if (typeof props.onInput === "function") {
                     try {
-                        props.onInput({ target: input, currentTarget: input, bubbles: true, cancelable: true });
+                        props.onInput(syntheticEvent);
                         updatedViaReact = true;
                     } catch (err) { }
                 }
@@ -972,7 +986,7 @@ async function fillTtdFormInMainWorld(profiles) {
     }
 
     // PASS 1.5: DELAY FOR REACT TO COMMIT STATE AND UN-DISABLE ID NUMBER
-    await wait(150);
+    await wait(250);
 
     // PASS 2: Photo ID Number (strictly preserving 12 digits for Aadhaar)
     for (let i = 0; i < rowsCount; i++) {
@@ -982,29 +996,36 @@ async function fillTtdFormInMainWorld(profiles) {
 
         const container = rowContainers[i] || null;
         const cInputs = container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")) : [];
-        const fnameInputRef = rowSummaries[i]?.fnameInputRef;
 
         const wantedProof = p.defaultId || "Aadhaar Card";
         const isAadhaar = norm(wantedProof).includes("aadha");
 
+        const isTextInput = (el) => el && el.tagName === "INPUT" && el.type !== "hidden" && el.type !== "checkbox" && el.type !== "radio";
+
         const getIdInput = () => {
-            return (container && (
-                container.querySelector("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']") ||
-                findInputByLabel(container, "photo id number", "id number", "aadhaar", "card number") ||
-                container.querySelector("input[placeholder*='aadhaar' i], input[placeholder*='id no' i], input[placeholder*='id num' i], input[placeholder*='card no' i]") ||
-                cInputs.find(el => el.id.includes("idNumber") || el.name.includes("idNumber") || el.name.includes("idProof") || el.name.includes("proofId")) ||
-                cInputs[cInputs.length - 1]
-            )) ||
-                document.querySelector(`input[name='idNumber'][id='${i}']`) ||
-                document.querySelector(`input[name='idProofNumber'][id='${i}']`) ||
-                document.querySelector(`input[name='photoIdNumber'][id='${i}']`) ||
-                document.querySelector(`input[name='proofId${i}']`) ||
-                document.querySelector(`input[name='idNumber${i}']`) ||
-                document.querySelectorAll("input[name='idNumber']")[i] ||
-                document.querySelectorAll("input[name='idProofNumber']")[i] ||
-                document.querySelectorAll("input[name='photoIdNumber']")[i] ||
-                document.querySelectorAll("input[name='proofId']")[i] ||
-                idNumbers[i];
+            const candidates = [
+                container ? container.querySelector("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber'], input[id='photoIdNumber']") : null,
+                container ? findInputByLabel(container, "photo id number", "id number", "aadhaar", "card number") : null,
+                container ? container.querySelector("input[placeholder*='aadhaar' i], input[placeholder*='id no' i], input[placeholder*='id num' i], input[placeholder*='card no' i]") : null,
+                container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")).find(el => el.id.includes("idNumber") || el.name.includes("idNumber") || el.name.includes("idProof") || el.name.includes("photoIdNumber") || el.name.includes("proofId")) : null,
+                document.querySelector(`input[name='idNumber'][id='${i}']`),
+                document.querySelector(`input[name='idProofNumber'][id='${i}']`),
+                document.querySelector(`input[name='photoIdNumber'][id='${i}']`),
+                document.querySelector(`input[name='proofId${i}']`),
+                document.querySelector(`input[name='idNumber${i}']`),
+                document.querySelectorAll("input[name='idNumber']")[i],
+                document.querySelectorAll("input[name='idProofNumber']")[i],
+                document.querySelectorAll("input[name='photoIdNumber']")[i],
+                document.querySelectorAll("input[name='proofId']")[i],
+                idNumbers[i],
+                container ? Array.from(container.querySelectorAll("input:not([type='hidden'])")).pop() : null
+            ];
+            for (const c of candidates) {
+                if (isTextInput(c)) {
+                    return c;
+                }
+            }
+            return null;
         };
         let idInput = getIdInput();
 
@@ -1017,11 +1038,6 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         if (idInput && p.idNumber) {
-            if (idInput.disabled) {
-                idInput.disabled = false;
-                idInput.removeAttribute("disabled");
-            }
-
             let cleanId = String(p.idNumber).trim();
             if (isAadhaar) {
                 cleanId = cleanId.replace(/\D/g, "");
@@ -1029,27 +1045,35 @@ async function fillTtdFormInMainWorld(profiles) {
                 cleanId = cleanId.replace(/\s+/g, "");
             }
 
-            idInput.removeAttribute("readonly");
-            updateReactInput(idInput, cleanId);
-
-            await wait(60);
-            let currentVal = (idInput.value || "").replace(/\s+/g, "");
-
-            // Aadhaar 12-digit protection
-            if (isAadhaar && cleanId.length === 12) {
-                let cleanCurrent = currentVal.replace(/\D/g, "");
-                if (cleanCurrent.length !== 12) {
-                    updateReactInput(idInput, cleanId);
-                    await wait(40);
-                    cleanCurrent = (idInput.value || "").replace(/\D/g, "");
+            // Retry loop to ensure React mounts and accepts the 12-digit value
+            let cleanCurrent = "";
+            for (let attempt = 0; attempt < 5; attempt++) {
+                if (idInput.disabled) {
+                    idInput.disabled = false;
+                    idInput.removeAttribute("disabled");
                 }
+                idInput.removeAttribute("readonly");
 
+                updateReactInput(idInput, cleanId);
+                await wait(60);
+
+                cleanCurrent = (idInput.value || "").replace(/\D/g, "");
+                if (cleanCurrent.length === 12 || (!isAadhaar && cleanCurrent.length > 0)) {
+                    break;
+                }
+                // If not 12 digits yet, re-query in case React remounted the input after dropdown change
+                await wait(80);
+                const fresh = getIdInput();
+                if (fresh) idInput = fresh;
+            }
+
+            if (isAadhaar && cleanId.length === 12) {
                 if (cleanCurrent.length === 12) {
                     summary.fields.idNumber = true;
                 } else {
                     summary.errors.push(`Aadhaar Number has ${cleanCurrent.length} digits (expected 12)`);
                 }
-            } else if (currentVal === cleanId || currentVal.includes(cleanId)) {
+            } else if (cleanCurrent === cleanId || cleanCurrent.includes(cleanId) || (idInput.value || "").includes(cleanId)) {
                 summary.fields.idNumber = true;
             } else {
                 summary.errors.push(`ID Number did not persist (got: "${idInput.value}")`);
