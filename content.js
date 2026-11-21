@@ -401,7 +401,7 @@
       const p = profiles[i];
       const rowNum = i + 1;
       const detected = detectedRows[i];
-      const mwRow = mainWorldResults?.rows?.find(r => r.row === rowNum);
+      const mwRow = typeof mainWorldResults !== "undefined" ? mainWorldResults?.rows?.find(r => r.row === rowNum) : null;
 
       const rowSummary = {
         row: rowNum,

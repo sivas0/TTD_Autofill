@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -13,7 +14,13 @@
       --text: #0f172a;
       --muted: #64748b;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       background: var(--bg);
@@ -21,6 +28,7 @@
       padding: 24px;
       line-height: 1.5;
     }
+
     .banner {
       background: linear-gradient(135deg, #4f46e5, #7c3aed);
       color: #fff;
@@ -29,12 +37,22 @@
       margin-bottom: 24px;
       box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
     }
-    .banner h1 { font-size: 18px; margin-bottom: 6px; }
-    .banner p { font-size: 13px; opacity: 0.95; }
+
+    .banner h1 {
+      font-size: 18px;
+      margin-bottom: 6px;
+    }
+
+    .banner p {
+      font-size: 13px;
+      opacity: 0.95;
+    }
+
     .container {
       max-width: 720px;
       margin: 0 auto;
     }
+
     .section-title {
       font-size: 16px;
       font-weight: 700;
@@ -44,28 +62,33 @@
       align-items: center;
       justify-content: space-between;
     }
+
     /* Official TTD Arjitha Seva Container Classes */
     .jYni7G_mob-container {
       margin-bottom: 24px;
     }
+
     .jYni7G_heading {
       font-size: 17px;
       font-weight: 700;
       margin-bottom: 12px;
       display: block;
     }
+
     .jYni7G_grid-container {
       display: grid;
       gap: 16px;
       margin-bottom: 24px;
     }
+
     .ptWmAW_mobileContainer {
       background: var(--card-bg);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 18px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
     }
+
     .row-badge {
       display: inline-block;
       background: #e0e7ff;
@@ -76,25 +99,32 @@
       border-radius: 6px;
       margin-bottom: 12px;
     }
+
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 12px 16px;
     }
+
     .form-group {
       display: flex;
       flex-direction: column;
     }
+
     .form-group.full {
       grid-column: 1 / -1;
     }
+
     label {
       font-size: 12.5px;
       font-weight: 600;
       color: #475569;
       margin-bottom: 4px;
     }
-    input, select, textarea {
+
+    input,
+    select,
+    textarea {
       height: 38px;
       padding: 8px 12px;
       border: 1px solid #cbd5e1;
@@ -105,16 +135,25 @@
       outline: none;
       transition: border-color 0.15s, box-shadow 0.15s;
     }
-    textarea { height: 60px; resize: vertical; }
-    input:focus, select:focus, textarea:focus {
+
+    textarea {
+      height: 60px;
+      resize: vertical;
+    }
+
+    input:focus,
+    select:focus,
+    textarea:focus {
       border-color: #7c3aed;
       box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
     }
+
     .toggle-bar {
       margin-bottom: 20px;
       display: flex;
       gap: 10px;
     }
+
     .btn {
       padding: 8px 14px;
       border: 1px solid #cbd5e1;
@@ -124,6 +163,7 @@
       font-weight: 600;
       cursor: pointer;
     }
+
     .btn.active {
       background: #6d28d9;
       color: #fff;
@@ -131,11 +171,13 @@
     }
   </style>
 </head>
+
 <body>
   <div class="container">
     <div class="banner">
       <h1>TTD Pilgrim Form Simulator (Offline Practice Mode)</h1>
-      <p>All tickets closed on the live portal? Use this practice page anytime to test autofill, rehearse your booking clicks, and verify all fields without waiting for quotas to open.</p>
+      <p>All tickets closed on the live portal? Use this practice page anytime to test autofill, rehearse your booking
+        clicks, and verify all fields without waiting for quotas to open.</p>
     </div>
 
     <div class="toggle-bar">
@@ -147,7 +189,7 @@
     <!-- Main Pilgrim Details Container (Matches TTD DOM) -->
     <div class="jYni7G_mob-container">
       <span class="jYni7G_heading">Pilgrim Details</span>
-      
+
       <div class="jYni7G_grid-container" id="pilgrimGrid">
         <!-- Pilgrim 1 -->
         <div>
@@ -289,4 +331,5 @@
     });
   </script>
 </body>
+
 </html>

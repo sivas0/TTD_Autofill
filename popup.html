@@ -1,11 +1,15 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>TTD Pilgrim Autofill</title>
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       font: 13px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       width: 410px;
@@ -16,6 +20,7 @@
       color: #1e293b;
       background: #f8fafc;
     }
+
     body.window-mode {
       width: 100%;
       max-width: 100%;
@@ -23,7 +28,7 @@
       height: 100vh;
       background: #f1f5f9;
     }
-    
+
     /* Header Bar */
     .header-bar {
       display: flex;
@@ -34,11 +39,13 @@
       padding-bottom: 8px;
       border-bottom: 1px solid #e2e8f0;
     }
+
     .title-row {
       display: flex;
       align-items: center;
       gap: 8px;
     }
+
     h1 {
       font-size: 16px;
       font-weight: 700;
@@ -46,6 +53,7 @@
       color: #0f172a;
       letter-spacing: -0.2px;
     }
+
     .version-badge {
       font-size: 10px;
       font-weight: 700;
@@ -55,11 +63,13 @@
       border-radius: 10px;
       letter-spacing: 0.3px;
     }
+
     .subtitle {
       margin: 3px 0 0;
       font-size: 11.5px;
       color: #64748b;
     }
+
     .popout-btn {
       height: 30px;
       padding: 0 10px;
@@ -78,6 +88,7 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
+
     .popout-btn:hover {
       background: #ede9fe;
       color: #6d28d9;
@@ -93,6 +104,7 @@
       background: #ffffff;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
     }
+
     .card-title {
       font-size: 12.5px;
       font-weight: 700;
@@ -102,7 +114,7 @@
       align-items: center;
       justify-content: space-between;
     }
-    
+
     label {
       display: block;
       font-weight: 600;
@@ -110,7 +122,9 @@
       font-size: 11.5px;
       color: #475569;
     }
-    input, select {
+
+    input,
+    select {
       width: 100%;
       height: 35px;
       padding: 6px 10px;
@@ -122,11 +136,14 @@
       color: #0f172a;
       transition: border-color 0.15s, box-shadow 0.15s;
     }
-    input:focus, select:focus {
+
+    input:focus,
+    select:focus {
       outline: none;
       border-color: #7c3aed;
       box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.14);
     }
+
     input::placeholder {
       color: #94a3b8;
     }
@@ -147,35 +164,48 @@
       gap: 6px;
       transition: background 0.15s ease, transform 0.05s ease;
     }
-    button:hover { background: #5b21b6; }
-    button:active { transform: translateY(1px); }
+
+    button:hover {
+      background: #5b21b6;
+    }
+
+    button:active {
+      transform: translateY(1px);
+    }
+
     button.secondary {
       background: #f1f5f9;
       color: #334155;
       border: 1px solid #cbd5e1;
     }
+
     button.secondary:hover {
       background: #e2e8f0;
       color: #0f172a;
     }
+
     button.danger {
       background: #fee2e2;
       color: #b91c1c;
       border: 1px solid #fecaca;
     }
+
     button.danger:hover {
       background: #fca5a5;
       color: #991b1b;
     }
+
     button:disabled {
       opacity: 0.6;
       cursor: not-allowed;
     }
+
     .actions {
       display: flex;
       gap: 8px;
       margin-top: 10px;
     }
+
     .actions button {
       flex: 1;
     }
@@ -187,6 +217,7 @@
       gap: 8px 10px;
       margin-top: 8px;
     }
+
     .full {
       grid-column: 1 / -1;
     }
@@ -198,6 +229,7 @@
       gap: 8px;
       margin-top: 10px;
     }
+
     .pilgrim-row-box {
       display: flex;
       align-items: center;
@@ -207,6 +239,7 @@
       border-radius: 8px;
       padding: 6px 10px;
     }
+
     .pilgrim-row-tag {
       font-size: 11.5px;
       font-weight: 700;
@@ -214,6 +247,7 @@
       white-space: nowrap;
       min-width: 65px;
     }
+
     .pilgrim-row-box select {
       flex: 1;
       height: 33px;
@@ -232,16 +266,19 @@
       color: #334155;
       border: 1px solid #e2e8f0;
     }
+
     .status-connected {
       background: #ecfdf5 !important;
       color: #065f46 !important;
       border: 1px solid #a7f3d0 !important;
     }
+
     .status-warn {
       background: #fffbeb !important;
       color: #92400e !important;
       border: 1px solid #fde68a !important;
     }
+
     .status-err {
       background: #fef2f2 !important;
       color: #991b1b !important;
@@ -252,6 +289,7 @@
       font-size: 11px;
       color: #64748b;
     }
+
     .diag-box {
       margin-top: 8px;
       padding: 8px 10px;
@@ -264,6 +302,7 @@
       max-height: 150px;
       overflow-y: auto;
     }
+
     .badge {
       display: inline-block;
       padding: 2px 7px;
@@ -271,10 +310,19 @@
       font-size: 10px;
       font-weight: 600;
     }
-    .badge-ok { background: #d1fae5; color: #065f46; }
-    .badge-err { background: #fee2e2; color: #991b1b; }
+
+    .badge-ok {
+      background: #d1fae5;
+      color: #065f46;
+    }
+
+    .badge-err {
+      background: #fee2e2;
+      color: #991b1b;
+    }
   </style>
 </head>
+
 <body>
   <!-- Header Bar with Pop-out / Pin Option -->
   <div class="header-bar">
@@ -286,14 +334,19 @@
       <p class="subtitle">Assign saved profiles and autofill pilgrim details.</p>
     </div>
     <div style="display:flex;gap:6px;align-items:center;">
-      <button type="button" id="reloadExtBtn" class="popout-btn" style="background:#ecfdf5;color:#047857;border-color:#a7f3d0;" title="Reload extension from local files">
+      <button type="button" id="reloadExtBtn" class="popout-btn"
+        style="background:#ecfdf5;color:#047857;border-color:#a7f3d0;" title="Reload extension from local files">
         <span>🔄 Reload</span>
       </button>
-      <button type="button" id="testPageBtn" class="popout-btn" style="background:#f1f5f9;color:#475569;border-color:#cbd5e1;" title="Open offline practice simulator to test autofill anytime">
+      <button type="button" id="testPageBtn" class="popout-btn"
+        style="background:#f1f5f9;color:#475569;border-color:#cbd5e1;"
+        title="Open offline practice simulator to test autofill anytime">
         <span>🧪 Test Form</span>
       </button>
-      <button type="button" id="popoutBtn" class="popout-btn" title="Open in separate window so it stays open when clicking the webpage">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <button type="button" id="popoutBtn" class="popout-btn"
+        title="Open in separate window so it stays open when clicking the webpage">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+          stroke-linecap="round" stroke-linejoin="round">
           <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
           <polyline points="15 3 21 3 21 9"></polyline>
           <line x1="10" y1="14" x2="21" y2="3"></line>
@@ -321,7 +374,8 @@
     <div class="actions">
       <button type="button" id="fill">Autofill pilgrim details</button>
       <button type="button" id="retryBtn" class="secondary" style="display:none">Retry</button>
-      <button type="button" id="copyFallbackBtn" class="secondary" style="display:none" title="Copy formatted details to clipboard">Copy details</button>
+      <button type="button" id="copyFallbackBtn" class="secondary" style="display:none"
+        title="Copy formatted details to clipboard">Copy details</button>
     </div>
   </div>
 
@@ -417,8 +471,10 @@
     </div>
   </div>
 
-  <p class="hint" style="margin-top:10px;text-align:center;">The extension never clicks Continue, OTP, or submits booking. Review all fields before proceeding.</p>
+  <p class="hint" style="margin-top:10px;text-align:center;">The extension never clicks Continue, OTP, or submits
+    booking. Review all fields before proceeding.</p>
 
   <script src="popup.js"></script>
 </body>
+
 </html>
