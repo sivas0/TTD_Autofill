@@ -553,7 +553,7 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         const allEls = Array.from(document.querySelectorAll(
-            `input[name='${fieldType}'], input[id='${fieldType}'], input[name='photoIdType'], input[name='idProofType'], .floating-input, div.custom-dropdown, [class*='dropdown'], input`
+            `input[name='${fieldType}'], input[id='${fieldType}'], input[name='photoIdType'], input[name='idProofType'], .floating-input, div.custom-dropdown, [class*='dropdown'], [class*='select'], [role='combobox'], div, input`
         ));
         const matching = [];
         for (const itemEl of allEls) {
@@ -564,6 +564,7 @@ async function fillTtdFormInMainWorld(profiles) {
                     const props = curr.memoizedProps;
                     const isGender = fieldType === "gender" && (
                         props.name === "gender" ||
+                        props.id === "gender" ||
                         dropdownProps.list.some(it => matchOptionItem(it, "male") || matchOptionItem(it, "female"))
                     );
                     const isProof = (fieldType === "photoIdType" || fieldType === "idProofType") && (
@@ -832,39 +833,62 @@ async function fillTtdFormInMainWorld(profiles) {
 
     function findInputByLabel(scope, ...keywords) {
         if (!scope) scope = document;
-        const labels = Array.from(scope.querySelectorAll("label, [class*='label'], mat-label, span")).filter(el => {
+        const labels = Array.from(scope.querySelectorAll("label, [class*='label'], mat-label, span, p, div")).filter(el => {
             let txt = (el.textContent || "").replace(/\*/g, "").trim().toLowerCase();
             if (!txt || txt.length > 50) return false;
             return keywords.some(kw => {
                 if (kw === "address" && txt.includes("email")) return false;
-                if (kw === "id" && txt.includes("email")) return false;
+                if (kw === "id" && (txt.includes("email") || txt.includes("valid"))) return false;
                 const words = txt.split(/[\s,()*-]+/);
                 return words.includes(kw) || txt === kw || txt.startsWith(kw + " ") || txt.endsWith(" " + kw) || txt.includes(kw);
             });
         });
+
+        const isControl = el => {
+            if (!el) return false;
+            const tag = el.tagName;
+            if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return true;
+            const role = (el.getAttribute("role") || "").toLowerCase();
+            if (role === "combobox" || role === "listbox" || role === "button" || role === "textbox") return true;
+            const cls = (el.className || "").toString().toLowerCase();
+            if (cls.includes("floating-input") || cls.includes("custom-dropdown") || cls.includes("select") || cls.includes("form-control")) return true;
+            return false;
+        };
+
         for (const lbl of labels) {
             const forId = lbl.getAttribute("for");
             if (forId) {
                 const el = document.getElementById(forId);
-                if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.getAttribute("role") === "combobox")) return el;
+                if (isControl(el)) return el;
             }
-            const inner = lbl.querySelector("input, select, [role='combobox']");
+            const inner = lbl.querySelector("input, select, textarea, [role='combobox'], [class*='select'], .floating-input");
             if (inner) return inner;
 
-            // Check immediately next sibling elements
+            // 1. Check previous element siblings (Floating Label pattern where <input> precedes <label>)
+            let prev = lbl.previousElementSibling;
+            while (prev) {
+                if (isControl(prev)) return prev;
+                const childInput = prev.querySelector("input, select, textarea, [role='combobox'], [class*='select'], .floating-input");
+                if (childInput) return childInput;
+                if (prev.tagName === "LABEL" || prev.querySelector("label")) break;
+                prev = prev.previousElementSibling;
+            }
+
+            // 2. Check next element siblings
             let next = lbl.nextElementSibling;
             while (next) {
-                if (next.tagName === "INPUT" || next.tagName === "SELECT" || next.getAttribute("role") === "combobox") return next;
-                const childInput = next.querySelector("input, select, [role='combobox']");
+                if (isControl(next)) return next;
+                const childInput = next.querySelector("input, select, textarea, [role='combobox'], [class*='select'], .floating-input");
                 if (childInput) return childInput;
                 if (next.tagName === "LABEL" || next.querySelector("label")) break;
                 next = next.nextElementSibling;
             }
 
+            // 3. Check enclosing parent container
             const parent = lbl.parentElement;
-            if (parent && parent.querySelectorAll("label").length <= 1) {
-                const sibling = parent.querySelector("input, select, [role='combobox'], [class*='select']");
-                if (sibling && sibling !== lbl) return sibling;
+            if (parent) {
+                const parentInput = parent.querySelector("input, select, textarea, [role='combobox'], [class*='select'], .floating-input");
+                if (parentInput && parentInput !== lbl) return parentInput;
             }
         }
         return null;
@@ -948,22 +972,20 @@ async function fillTtdFormInMainWorld(profiles) {
         const container = summary.container;
 
         // Gender Dropdown
-        const genderInput = (container && (
-            container.querySelector("select[name='gender'], select[id='gender'], input[name='gender'], input[id='gender'], [role='combobox']") ||
-            findInputByLabel(container, "gender")
-        )) ||
-            document.querySelector(`select[name='gender'][id='${i}']`) ||
-            document.querySelector(`input[name='gender'][id='${i}']`) ||
-            document.querySelectorAll("select[name='gender']")[i] ||
-            document.querySelectorAll("input[name='gender']")[i] ||
-            genders[i];
-
         const wantedGender = p.gender || "Male";
         let selGender = null;
+        const genderInput = (container && (
+            container.querySelector("select[name='gender'], select[id='gender'], input[name='gender'], input[id='gender'], [role='combobox'], .floating-input, [class*='gender' i]") ||
+            findInputByLabel(container, "gender")
+        )) ||
+            document.querySelectorAll("select[name='gender'], input[name='gender'], [role='combobox'][name='gender']")[i] ||
+            genders[i] ||
+            findInputByLabel(document, "gender");
+
         if (genderInput && genderInput.tagName === "SELECT") {
             if (updateSelectOrInput(genderInput, wantedGender)) selGender = wantedGender;
         }
-        if (!selGender && genderInput) {
+        if (!selGender) {
             const gInfo = findDropdownInfo(genderInput, "gender", i);
             if (gInfo) selGender = selectDropdownItem(gInfo, wantedGender);
         }
@@ -980,23 +1002,20 @@ async function fillTtdFormInMainWorld(profiles) {
         }
 
         // Photo ID Type Dropdown
-        const proofInput = (container && (
-            container.querySelector("select[name='photoIdType'], select[name='idProofType'], select[name='idType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType']") ||
-            findInputByLabel(container, "photo id", "id proof", "proof")
-        )) ||
-            document.querySelector(`select[name='photoIdType'][id='${i}']`) ||
-            document.querySelector(`input[name='photoIdType'][id='${i}']`) ||
-            document.querySelector(`input[name='idProofType'][id='${i}']`) ||
-            document.querySelectorAll("select[name='photoIdType'], select[name='idProofType']")[i] ||
-            document.querySelectorAll("input[name='photoIdType'], input[name='idProofType']")[i] ||
-            proofTypes[i];
-
         const wantedProof = p.defaultId || "Aadhaar Card";
         let selProof = null;
+        const proofInput = (container && (
+            container.querySelector("select[name='photoIdType'], select[name='idProofType'], select[name='idType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType'], [class*='photoId' i], [class*='idProof' i]") ||
+            findInputByLabel(container, "photo id", "id proof", "proof")
+        )) ||
+            document.querySelectorAll("select[name='photoIdType'], select[name='idProofType'], input[name='photoIdType'], input[name='idProofType']")[i] ||
+            proofTypes[i] ||
+            findInputByLabel(document, "photo id", "id proof");
+
         if (proofInput && proofInput.tagName === "SELECT") {
             if (updateSelectOrInput(proofInput, wantedProof)) selProof = wantedProof;
         }
-        if (!selProof && proofInput) {
+        if (!selProof) {
             const pInfo = findDropdownInfo(proofInput, "photoIdType", i) || findDropdownInfo(proofInput, "idProofType", i);
             if (pInfo) selProof = selectDropdownItem(pInfo, wantedProof);
         }
@@ -1181,14 +1200,64 @@ async function fillTtdFormInMainWorld(profiles) {
     const p0 = profiles[0];
     if (p0) {
         const generalFieldConfigs = [
-            { key: "email", val: p0.email, selectors: ["input[name='emailId']", "input[name='email']", "input[name='pilgrimEmail']", "input[id='emailId']", "input[type='email']"], labels: ["email", "email address"] },
-            { key: "mobile", val: p0.mobile, selectors: ["input[name='mobileNumber']", "input[name='mobile']", "input[name='phone']", "input[name='contactNumber']", "input[id='mobileNumber']", "input[id='mobile']"], labels: ["mobile", "mobile number", "phone"] },
-            { key: "gothram", val: p0.gothram, selectors: ["input[name='gothram']", "input[name='gotram']", "input[name='gotra']", "input[name='gothra']", "input[name='gothramName']", "input[name='pilgrimGothram']", "input[id='gothram']"], labels: ["gothram", "gotram"] },
-            { key: "address", val: p0.address, selectors: ["input[name='addressLine1']", "input[name='address1']", "input[name='address']", "textarea[name='address']", "input[id='addressLine1']"], labels: ["address", "postal address", "door no"] },
-            { key: "city", val: p0.city, selectors: ["input[name='city']", "input[name='pilgrimCity']", "input[id='city']"], labels: ["city", "town"] },
-            { key: "state", val: p0.state, selectors: ["input[name='state']", "input[name='pilgrimState']", "input[id='state']"], labels: ["state"], isDropdown: true },
-            { key: "country", val: p0.country || "India", selectors: ["input[name='country']", "input[name='pilgrimCountry']", "input[id='country']"], labels: ["country"], isDropdown: true },
-            { key: "pincode", val: p0.pincode, selectors: ["input[name='pincode']", "input[name='pinCode']", "input[name='pilgrimPincode']", "input[name='postalCode']", "input[id='pincode']"], labels: ["pincode", "pin code", "postal code"] }
+            {
+                key: "email",
+                val: p0.email,
+                selectors: ["input[name='emailId']", "input[name='email']", "input[name='pilgrimEmail']", "input[id='emailId']", "input[type='email']"],
+                labels: ["email", "email address"]
+            },
+            {
+                key: "mobile",
+                val: p0.mobile,
+                selectors: ["input[name='mobileNumber']", "input[name='mobile']", "input[name='phone']", "input[name='contactNumber']", "input[id='mobileNumber']", "input[id='mobile']"],
+                labels: ["mobile", "mobile number", "phone"]
+            },
+            {
+                key: "gothram",
+                val: p0.gothram,
+                selectors: [
+                    "input[name='gothram']", "input[name='gotram']", "input[name='gotra']", "input[name='gothra']",
+                    "input[name='gothramName']", "input[name='gotraName']", "input[name='pilgrimGothram']",
+                    "input[id='gothram']", "input[id='gotram']", "input[placeholder*='gothram' i]", "input[placeholder*='gotram' i]"
+                ],
+                labels: ["gothram", "gotram"]
+            },
+            {
+                key: "address",
+                val: p0.address,
+                selectors: ["input[name='addressLine1']", "input[name='address1']", "input[name='address']", "textarea[name='address']", "input[id='addressLine1']"],
+                labels: ["address", "postal address", "door no"]
+            },
+            {
+                key: "city",
+                val: p0.city,
+                selectors: ["input[name='city']", "input[name='pilgrimCity']", "input[id='city']", "input[placeholder*='city' i]"],
+                labels: ["city", "town"]
+            },
+            {
+                key: "state",
+                val: p0.state,
+                selectors: [
+                    "input[name='state']", "input[name='stateName']", "input[name='stateId']", "input[name='pilgrimState']",
+                    "input[id='state']", "input[id='stateName']", "input[placeholder*='state' i]"
+                ],
+                labels: ["state"]
+            },
+            {
+                key: "country",
+                val: p0.country || "India",
+                selectors: ["input[name='country']", "input[name='pilgrimCountry']", "input[id='country']", "input[placeholder*='country' i]"],
+                labels: ["country"]
+            },
+            {
+                key: "pincode",
+                val: p0.pincode,
+                selectors: [
+                    "input[name='pincode']", "input[name='pinCode']", "input[name='pilgrimPincode']", "input[name='postalCode']",
+                    "input[id='pincode']", "input[id='pinCode']", "input[placeholder*='pin' i]", "input[placeholder*='postal' i]"
+                ],
+                labels: ["pincode", "pin code", "postal code"]
+            }
         ];
 
         for (const cfg of generalFieldConfigs) {
@@ -1206,7 +1275,10 @@ async function fillTtdFormInMainWorld(profiles) {
             }
 
             if (targetEl) {
-                if (cfg.isDropdown) {
+                if (targetEl.tagName === "SELECT") {
+                    updateSelectOrInput(targetEl, cfg.val);
+                    generalFields[cfg.key] = { verified: true, reason: null };
+                } else {
                     const dInfo = findDropdownInfo(targetEl, cfg.key, 0);
                     if (dInfo) {
                         const selVal = selectDropdownItem(dInfo, cfg.val);
@@ -1215,9 +1287,6 @@ async function fillTtdFormInMainWorld(profiles) {
                         updateReactInput(targetEl, cfg.val);
                         generalFields[cfg.key] = { verified: true, reason: null };
                     }
-                } else {
-                    updateReactInput(targetEl, cfg.val);
-                    generalFields[cfg.key] = { verified: true, reason: null };
                 }
             } else {
                 generalFields[cfg.key] = { verified: false, reason: "Field not rendered on page" };
