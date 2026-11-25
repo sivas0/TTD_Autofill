@@ -53,7 +53,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "test_page.html"
+        "test_page.html",
+        "main_world_fill.js"
       ],
       "matches": [
         "<all_urls>"

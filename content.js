@@ -21,6 +21,16 @@
   let rapidQueue = [];
   let rapidIndex = 0;
   let dockVisible = false;
+  let lastFocusedInput = null;
+
+  // Track last focused form control outside the floating dock so Mode 3 works seamlessly
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if (!el || el.closest("#ttd-floating-dock-container")) return;
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+      lastFocusedInput = el;
+    }
+  }, true);
 
   // =========================================================================
   // MODULE 1: 1-CLICK FAST AUTOFILL & REACT FIBER ENGINE
@@ -194,7 +204,6 @@
       el.removeAttribute("disabled");
       el.disabled = false;
       el.focus();
-      await wait(25);
 
       // 1. Reset React _valueTracker
       if (el._valueTracker && typeof el._valueTracker.setValue === "function") {
@@ -208,17 +217,19 @@
       } catch { }
 
       // 3. Dispatch Synthetic Clipboard Paste with DataTransfer (React 18 friendly)
-      try {
-        const dt = new DataTransfer();
-        dt.setData("text/plain", cleanVal);
-        const pasteEvt = new ClipboardEvent("paste", {
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          clipboardData: dt
-        });
-        el.dispatchEvent(pasteEvt);
-      } catch { }
+      if (el.value !== cleanVal) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData("text/plain", cleanVal);
+          const pasteEvt = new ClipboardEvent("paste", {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            clipboardData: dt
+          });
+          el.dispatchEvent(pasteEvt);
+        } catch { }
+      }
 
       // 4. Fallback Prototype setter
       if (el.value !== cleanVal) {
@@ -257,7 +268,6 @@
 
       // 8. Blur to trigger validation and clear required notices
       el.dispatchEvent(new Event("blur", { bubbles: true, cancelable: true }));
-      await wait(35);
 
       const finalVal = el.value || "";
       const verified = norm(finalVal) === norm(cleanVal) ||
@@ -287,6 +297,9 @@
     if (!match && targetNorm.includes("passport")) {
       match = options.find(o => norm(o.text).includes("passport") || norm(o.value).includes("passport"));
     }
+    if (!match && (targetNorm === "transgender" || targetNorm.includes("other"))) {
+      match = options.find(o => norm(o.text).includes("other") || norm(o.text).includes("transgender"));
+    }
 
     if (!match) return { success: false, reason: `Option "${wanted}" not found` };
 
@@ -297,7 +310,6 @@
     selectEl.dispatchEvent(new Event("change", { bubbles: true }));
     selectEl.dispatchEvent(new Event("blur", { bubbles: true }));
 
-    await wait(40);
     const verified = selectEl.value === match.value;
     return { success: verified, reason: verified ? null : "Value did not persist in native select" };
   }
@@ -423,11 +435,11 @@
     diagnostics.rowsDetected = detectedRows.length;
     const rowsCount = Math.min(6, profiles.length);
 
-    const allInputs = getAllFormControls();
+    const allInputs = getAllFormControls().filter(e => !e.closest("#ttd-floating-dock-container"));
     const nameInputs = allInputs.filter(e => {
       const d = getControlDescriptor(e);
       return (d.includes("name") || d.includes("fname")) &&
-        !d.includes("photo") && !d.includes("id") && !d.includes("city") && !d.includes("user") && !d.includes("email");
+        !d.includes("photo") && !d.includes("id") && !d.includes("city") && !d.includes("user") && !d.includes("email") && !d.includes("gothram");
     });
     const ageInputs = allInputs.filter(e => getControlDescriptor(e).includes("age"));
     const idNumberInputs = allInputs.filter(e => {
@@ -435,13 +447,18 @@
       return (d.includes("id") && (d.includes("number") || d.includes("card") || d.includes("proof"))) ||
         d.includes("aadhaar") || d.includes("passport");
     });
-    const dropdowns = Array.from(document.querySelectorAll("select, mat-select, [role='combobox'], .floating-input")).filter(visible);
+    const dropdowns = Array.from(document.querySelectorAll("select, mat-select, [role='combobox'], .floating-input"))
+      .filter(e => visible(e) && !e.closest("#ttd-floating-dock-container"));
     const genderDropdowns = dropdowns.filter(e => getControlDescriptor(e).includes("gender"));
     const proofDropdowns = dropdowns.filter(e => {
       const d = getControlDescriptor(e);
       return d.includes("photo id") || d.includes("id proof") || d.includes("id type");
     });
 
+    const rowSummaries = [];
+    let needsAsyncSettle = false;
+
+    // PASS 1: Dropdowns first so dynamic frameworks un-disable Photo ID Number
     for (let i = 0; i < rowsCount; i++) {
       const p = profiles[i];
       const rowNum = i + 1;
@@ -451,10 +468,49 @@
         row: rowNum,
         name: p.name || `Pilgrim ${rowNum}`,
         fields: { name: false, age: false, gender: false, idProof: false, idNumber: false },
-        errors: []
+        errors: [],
+        detected
       };
 
-      // 1. Fill/Verify Name
+      const genderEl = detected?.genderEl || genderDropdowns[i];
+      const wantedGender = p.gender || "Male";
+      if (genderEl && p.gender) {
+        if (genderEl.tagName !== "SELECT") needsAsyncSettle = true;
+        const res = await fillDropdown(genderEl, p.gender);
+        rowSummary.fields.gender = res.success ? p.gender : false;
+        if (!res.success) rowSummary.errors.push(`Gender: ${res.reason}`);
+      } else if (!genderEl) {
+        rowSummary.errors.push("Gender dropdown not found on page");
+      }
+
+      const proofEl = detected?.idProofEl || proofDropdowns[i];
+      const wantedProof = p.defaultId || "Aadhaar Card";
+      if (proofEl) {
+        if (proofEl.tagName !== "SELECT") needsAsyncSettle = true;
+        const res = await fillDropdown(proofEl, wantedProof);
+        rowSummary.fields.idProof = res.success ? wantedProof : false;
+        if (!res.success) rowSummary.errors.push(`ID Proof: ${res.reason}`);
+      } else {
+        rowSummary.errors.push("ID Proof dropdown not found on page");
+      }
+
+      const idCandidate = detected?.idNumberEl || idNumberInputs[i];
+      if (idCandidate?.disabled) needsAsyncSettle = true;
+
+      rowSummaries.push(rowSummary);
+    }
+
+    if (needsAsyncSettle) {
+      await wait(80);
+    }
+
+    // PASS 2: Name, Age, Photo ID Number
+    for (let i = 0; i < rowsCount; i++) {
+      const p = profiles[i];
+      const rowSummary = rowSummaries[i];
+      const detected = rowSummary.detected;
+      delete rowSummary.detected;
+
       const nameEl = detected?.nameEl || nameInputs[i];
       if (nameEl && p.name) {
         const res = await fillTextInput(nameEl, p.name);
@@ -466,7 +522,6 @@
         rowSummary.errors.push("Name input field not found on page");
       }
 
-      // 2. Fill/Verify Age
       const ageEl = detected?.ageEl || ageInputs[i];
       if (ageEl && p.age) {
         const res = await fillTextInput(ageEl, p.age);
@@ -478,29 +533,7 @@
         rowSummary.errors.push("Age input field not found on page");
       }
 
-      // 3. Fill/Verify Gender
-      const genderEl = detected?.genderEl || genderDropdowns[i];
-      const wantedGender = p.gender || "Male";
-      if (genderEl && p.gender) {
-        const res = await fillDropdown(genderEl, p.gender);
-        rowSummary.fields.gender = res.success ? p.gender : false;
-        if (!res.success) rowSummary.errors.push(`Gender: ${res.reason}`);
-      } else if (p.gender) {
-        rowSummary.fields.gender = wantedGender;
-      }
-
-      // 4. Fill/Verify Photo ID Proof
-      const proofEl = detected?.idProofEl || proofDropdowns[i];
       const wantedProof = p.defaultId || "Aadhaar Card";
-      if (proofEl) {
-        const res = await fillDropdown(proofEl, wantedProof);
-        rowSummary.fields.idProof = res.success ? wantedProof : false;
-        if (!res.success) rowSummary.errors.push(`ID Proof: ${res.reason}`);
-      } else {
-        rowSummary.fields.idProof = wantedProof;
-      }
-
-      // 5. Fill/Verify Photo ID Number
       const idEl = detected?.idNumberEl || idNumberInputs[i];
       const isAadhaar = norm(wantedProof).includes("aadha");
       const cleanWantedId = isAadhaar ? String(p.idNumber || "").replace(/\D/g, "") : String(p.idNumber || "").replace(/\s+/g, "");
@@ -517,7 +550,6 @@
         rowSummary.errors.push("ID Number field not found on page");
       }
 
-      // Special Check: Verify Aadhaar length
       if (isAadhaar && cleanWantedId) {
         const liveVal = idEl?.value ? idEl.value.replace(/\D/g, "") : "";
         if (liveVal.length === 0) {
@@ -530,21 +562,20 @@
       }
 
       diagnostics.rowSummaries.push(rowSummary);
-      await wait(40);
     }
 
-    // General Details (Shared from profile 1)
-    const p0 = profiles[0];
-    if (p0) {
+    // General Details (Shared from first profile with fallback across selected profiles)
+    const firstWith = key => profiles.find(p => p && String(p[key] || "").trim())?.[key] || "";
+    if (profiles.length > 0) {
       const generalFieldConfigs = [
-        { key: "email", val: p0.email, descTerms: ["email", "emailid"] },
-        { key: "mobile", val: p0.mobile, descTerms: ["mobile", "phone", "contact"] },
-        { key: "gothram", val: p0.gothram, descTerms: ["gothram", "gotram", "gotra", "gothra"] },
-        { key: "address", val: p0.address, descTerms: ["address", "street"] },
-        { key: "city", val: p0.city, descTerms: ["city", "town"] },
-        { key: "state", val: p0.state, descTerms: ["state", "province"] },
-        { key: "country", val: p0.country || "India", descTerms: ["country"] },
-        { key: "pincode", val: p0.pincode, descTerms: ["pincode", "pin code", "postal"] }
+        { key: "email", val: firstWith("email"), descTerms: ["email", "emailid"] },
+        { key: "mobile", val: firstWith("mobile"), descTerms: ["mobile", "phone", "contact"] },
+        { key: "gothram", val: firstWith("gothram"), descTerms: ["gothram", "gotram", "gotra", "gothra"] },
+        { key: "address", val: firstWith("address"), descTerms: ["address", "street"] },
+        { key: "city", val: firstWith("city"), descTerms: ["city", "town"] },
+        { key: "state", val: firstWith("state"), descTerms: ["state", "province"] },
+        { key: "country", val: firstWith("country") || "India", descTerms: ["country"] },
+        { key: "pincode", val: firstWith("pincode"), descTerms: ["pincode", "pin code", "postal"] }
       ];
 
       for (const cfg of generalFieldConfigs) {
@@ -587,13 +618,16 @@
     });
 
     for (const [k, v] of Object.entries(diagnostics.generalFields)) {
-      if (v.verified) verifiedCount++;
+      if (v.verified) {
+        verifiedCount++;
+      } else if (v.reason && !v.reason.includes("Blank") && !v.reason.includes("not rendered")) {
+        diagnostics.unfilledErrors.push(`General (${k}): ${v.reason}`);
+      }
     }
 
     diagnostics.fieldsVerified = verifiedCount;
-    diagnostics.allSucceeded = diagnostics.unfilledErrors.length === 0 && verifiedCount >= (rowsCount * 3);
+    diagnostics.allSucceeded = diagnostics.unfilledErrors.length === 0 && verifiedCount >= (rowsCount * 4);
 
-    // If any field needs attention, proactively suggest Mode 2 (Rapid Paste)
     if (!diagnostics.allSucceeded) {
       showToast("⚠️ Some fields need attention. Open Rapid Paste dock below to fill quickly with Ctrl+V.", 4500);
       ensureDockOpen();
@@ -618,11 +652,40 @@
   // MODULE 2: IN-PAGE FLOATING DOCK & "RAPID PASTE MODE"
   // =========================================================================
 
+  function copyViaExecCommand(text) {
+    try {
+      const active = document.activeElement;
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (active && typeof active.focus === "function") active.focus();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function copyToClipboardReliable(text) {
+    const syncOk = copyViaExecCommand(text);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).catch(() => {
+        if (!syncOk) showToast("⚠️ Click page once if clipboard copy was blocked.", 2500);
+      });
+    } else if (!syncOk) {
+      showToast("⚠️ Could not auto-copy to clipboard; click a chip manually.", 2500);
+    }
+  }
+
   function initRapidQueue(profiles) {
     rapidQueue = [];
     rapidIndex = 0;
 
-    profiles.forEach((p, pIdx) => {
+    (profiles || []).forEach((p, pIdx) => {
       const pNum = pIdx + 1;
       if (p.name) rapidQueue.push({ id: `p${pNum}_name`, label: `P${pNum} Name`, value: p.name, pilgrim: pNum, field: "name" });
       if (p.age) rapidQueue.push({ id: `p${pNum}_age`, label: `P${pNum} Age`, value: String(p.age), pilgrim: pNum, field: "age" });
@@ -632,17 +695,21 @@
       }
     });
 
-    const p0 = profiles[0];
-    if (p0) {
-      if (p0.email) rapidQueue.push({ id: "gen_email", label: "Email", value: p0.email, pilgrim: 0, field: "email" });
-      if (p0.gothram) rapidQueue.push({ id: "gen_gothram", label: "Gothram", value: p0.gothram, pilgrim: 0, field: "gothram" });
-      if (p0.address) rapidQueue.push({ id: "gen_address", label: "Address", value: p0.address, pilgrim: 0, field: "address" });
-      if (p0.city) rapidQueue.push({ id: "gen_city", label: "City", value: p0.city, pilgrim: 0, field: "city" });
-      if (p0.state) rapidQueue.push({ id: "gen_state", label: "State", value: p0.state, pilgrim: 0, field: "state" });
-      if (p0.pincode) rapidQueue.push({ id: "gen_pincode", label: "Pincode", value: p0.pincode, pilgrim: 0, field: "pincode" });
-    }
+    const firstWith = key => (profiles || []).find(p => p && String(p[key] || "").trim())?.[key] || "";
+    const email = firstWith("email");
+    const gothram = firstWith("gothram");
+    const address = firstWith("address");
+    const city = firstWith("city");
+    const state = firstWith("state");
+    const pincode = firstWith("pincode");
 
-    // Pre-stage first item to clipboard
+    if (email) rapidQueue.push({ id: "gen_email", label: "Email", value: email, pilgrim: 0, field: "email" });
+    if (gothram) rapidQueue.push({ id: "gen_gothram", label: "Gothram", value: gothram, pilgrim: 0, field: "gothram" });
+    if (address) rapidQueue.push({ id: "gen_address", label: "Address", value: address, pilgrim: 0, field: "address" });
+    if (city) rapidQueue.push({ id: "gen_city", label: "City", value: city, pilgrim: 0, field: "city" });
+    if (state) rapidQueue.push({ id: "gen_state", label: "State", value: state, pilgrim: 0, field: "state" });
+    if (pincode) rapidQueue.push({ id: "gen_pincode", label: "Pincode", value: pincode, pilgrim: 0, field: "pincode" });
+
     if (rapidQueue.length > 0 && rapidPasteActive) {
       stageClipboardItem(0);
     }
@@ -653,7 +720,7 @@
     if (index >= 0 && index < rapidQueue.length) {
       rapidIndex = index;
       const item = rapidQueue[index];
-      navigator.clipboard.writeText(item.value).catch(() => {});
+      copyToClipboardReliable(item.value);
       showToast(`📋 Copied [${item.label}: ${item.value}]. Press Ctrl+V in target field.`, 2500);
       renderDockContent();
     }
@@ -663,27 +730,29 @@
     if (rapidIndex < rapidQueue.length - 1) {
       stageClipboardItem(rapidIndex + 1);
     } else {
+      rapidIndex = rapidQueue.length;
       showToast("✓ All pilgrim fields pasted!", 3000);
       renderDockContent();
     }
   }
 
-  // Global listener for native user paste events
+  // Global listener for native user paste events on form inputs
   document.addEventListener("paste", (e) => {
-    if (!rapidPasteActive || rapidQueue.length === 0) return;
+    if (!rapidPasteActive || rapidQueue.length === 0 || rapidIndex >= rapidQueue.length) return;
+    const target = e.target;
+    if (!target || target.closest("#ttd-floating-dock-container")) return;
+    if (target.tagName !== "INPUT" && target.tagName !== "TEXTAREA") return;
 
-    // Check if the pasted value matches the current queued item
     const currentItem = rapidQueue[rapidIndex];
     if (currentItem) {
-      // Mark as completed
       currentItem.completed = true;
-      showToast(`✓ Pasted ${currentItem.label}! Staging next field...`, 1800);
+      showToast(`✓ Pasted ${currentItem.label}! Staging next field...`, 1600);
       renderDockContent();
 
-      // Automatically advance to next item after 200ms
+      // Advance during current user paste task with immediate backup copy
       setTimeout(() => {
         advanceRapidQueue();
-      }, 200);
+      }, 60);
     }
   }, true);
 
@@ -903,15 +972,20 @@
       panel.style.display = dockVisible ? "flex" : "none";
       if (dockVisible) {
         if (currentProfiles.length === 0) {
-          // Fetch from background storage
-          if (typeof chrome !== "undefined" && chrome?.runtime?.sendMessage) {
-            chrome.runtime.sendMessage({ type: "TTD_BG_GET_ROWS" }, (res) => {
-              if (res?.rows?.length) {
-                currentProfiles = res.rows;
-                initRapidQueue(currentProfiles);
-              }
-            });
-          }
+          loadStoredProfilesIntoDock((rows) => {
+            if (!rows.length && typeof chrome !== "undefined" && chrome?.runtime?.sendMessage) {
+              chrome.runtime.sendMessage({ type: "TTD_BG_GET_ROWS" }, (res) => {
+                if (res?.rows?.length) {
+                  currentProfiles = res.rows;
+                  initRapidQueue(currentProfiles);
+                } else {
+                  renderDockContent();
+                }
+              });
+            } else {
+              renderDockContent();
+            }
+          });
         } else {
           renderDockContent();
         }
@@ -930,7 +1004,50 @@
     if (panel) {
       panel.style.display = "flex";
       dockVisible = true;
-      renderDockContent();
+      if (!currentProfiles || currentProfiles.length === 0) {
+        loadStoredProfilesIntoDock(() => renderDockContent());
+      } else {
+        renderDockContent();
+      }
+    }
+  }
+
+  function loadStoredProfilesIntoDock(cb) {
+    if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+      chrome.storage.local.get(["profiles", "selectedProfiles", "pilgrimCount"], (res) => {
+        const allProfiles = res.profiles || [];
+        const count = parseInt(res.pilgrimCount || "1", 10);
+        const selected = res.selectedProfiles || [];
+        const rows = [];
+        for (let i = 0; i < count; i++) {
+          const id = selected[i] || (allProfiles[i] ? allProfiles[i].id : allProfiles[0]?.id);
+          const p = allProfiles.find(x => x.id === id) || allProfiles[i] || allProfiles[0] || null;
+          if (p) rows.push(p);
+        }
+        const finalRows = rows.length ? rows : allProfiles;
+        if (finalRows.length) {
+          currentProfiles = finalRows;
+          initRapidQueue(currentProfiles);
+        }
+        if (cb) cb(finalRows);
+      });
+    } else if (cb) {
+      cb([]);
+    }
+  }
+
+  function toggleDock() {
+    injectFloatingDock();
+    const panel = document.getElementById("ttd-dock-panel");
+    if (!panel) return;
+    dockVisible = !dockVisible;
+    panel.style.display = dockVisible ? "flex" : "none";
+    if (dockVisible) {
+      if (!currentProfiles || currentProfiles.length === 0) {
+        loadStoredProfilesIntoDock(() => renderDockContent());
+      } else {
+        renderDockContent();
+      }
     }
   }
 
@@ -948,14 +1065,7 @@
         </div>
       `;
       document.getElementById("ttd-load-storage-btn")?.addEventListener("click", () => {
-        if (typeof chrome !== "undefined" && chrome?.runtime?.sendMessage) {
-          chrome.runtime.sendMessage({ type: "TTD_BG_GET_ROWS" }, (res) => {
-            if (res?.rows?.length) {
-              currentProfiles = res.rows;
-              initRapidQueue(currentProfiles);
-            }
-          });
-        }
+        loadStoredProfilesIntoDock();
       });
       return;
     }
@@ -1023,7 +1133,6 @@
 
     content.innerHTML = html;
 
-    // Attach row click events
     content.querySelectorAll(".ttd-chip-row").forEach(el => {
       el.addEventListener("click", () => {
         const idx = parseInt(el.dataset.idx, 10);
@@ -1045,12 +1154,16 @@
       renderDockContent();
     });
 
-    // MODULE 3: Type into active field handler
+    // MODULE 3: Preserve focus and type into the target form input
     content.querySelectorAll(".ttd-type-assist-btn").forEach(btn => {
+      btn.addEventListener("mousedown", (e) => e.preventDefault());
       btn.addEventListener("click", async () => {
         const val = btn.dataset.typeAadhaar;
-        const active = document.activeElement;
-        if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+        const active = (!document.activeElement?.closest("#ttd-floating-dock-container") &&
+          (document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA"))
+          ? document.activeElement
+          : lastFocusedInput;
+        if (active && document.contains(active) && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
           await simulateTyping(active, val);
           showToast("✓ Typed 12-digit Aadhaar into field!", 2000);
         } else {
@@ -1070,8 +1183,21 @@
 
   async function simulateTyping(element, text) {
     if (!element || !text) return;
+    element.removeAttribute("disabled");
+    element.removeAttribute("readonly");
+    element.disabled = false;
     element.focus();
-    element.value = "";
+
+    const proto = Object.getPrototypeOf(element);
+    const valueSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set ||
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+
+    if (typeof element.select === "function") element.select();
+    try { document.execCommand("delete", false); } catch { }
+    if (element.value) {
+      if (valueSetter) valueSetter.call(element, "");
+      else element.value = "";
+    }
 
     for (let i = 0; i < text.length; i++) {
       const char = text[i];
@@ -1080,9 +1206,14 @@
       element.dispatchEvent(new KeyboardEvent("keydown", keyEventInit));
       element.dispatchEvent(new KeyboardEvent("keypress", keyEventInit));
 
-      element.value += char;
-
-      element.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: char, bubbles: true }));
+      const beforeLen = (element.value || "").length;
+      try { document.execCommand("insertText", false, char); } catch { }
+      if ((element.value || "").length === beforeLen) {
+        const next = (element.value || "") + char;
+        if (valueSetter) valueSetter.call(element, next);
+        else element.value = next;
+        element.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: char, bubbles: true }));
+      }
       element.dispatchEvent(new KeyboardEvent("keyup", keyEventInit));
     }
 
@@ -1093,7 +1224,7 @@
   // Live Type Assist watcher for Aadhaar inputs
   document.addEventListener("input", (e) => {
     const el = e.target;
-    if (!el || el.tagName !== "INPUT") return;
+    if (!el || el.tagName !== "INPUT" || el.closest("#ttd-floating-dock-container")) return;
     const desc = getControlDescriptor(el);
 
     if (desc.includes("aadhaar") || desc.includes("id number") || desc.includes("photo id number")) {
@@ -1149,6 +1280,17 @@
           initRapidQueue(currentProfiles);
         }
         ensureDockOpen();
+        if (msg.text) showToast(msg.text, 3500);
+        sendResponse({ ok: true });
+        return true;
+      }
+
+      if (msg?.type === "TTD_SHOW_TOAST") {
+        if (msg.profiles?.length) {
+          currentProfiles = msg.profiles;
+          initRapidQueue(currentProfiles);
+        }
+        if (msg.text) showToast(msg.text, 3000);
         sendResponse({ ok: true });
         return true;
       }
@@ -1157,6 +1299,31 @@
         advanceRapidQueue();
         sendResponse({ ok: true });
         return true;
+      }
+    });
+  }
+
+  // Storage-based action bus (cross-context support for offline practice and live pages)
+  if (typeof chrome !== "undefined" && chrome?.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      if (changes.ttd_action?.newValue) {
+        const action = changes.ttd_action.newValue;
+        if (action.type === "TTD_FILL_V3") {
+          run1ClickAutofill(action.profiles || []).then(result => {
+            if (typeof chrome !== "undefined" && chrome?.storage?.local) {
+              chrome.storage.local.set({ ttd_last_result: { ...result, ts: Date.now() } });
+            }
+          });
+        } else if (action.type === "TTD_TOGGLE_DOCK") {
+          if (action.profiles?.length) {
+            currentProfiles = action.profiles;
+            initRapidQueue(currentProfiles);
+          }
+          ensureDockOpen();
+        } else if (action.type === "TTD_RAPID_ADVANCE") {
+          advanceRapidQueue();
+        }
       }
     });
   }
@@ -1170,7 +1337,8 @@
     initRapidQueue,
     stageClipboardItem,
     advanceRapidQueue,
-    ensureDockOpen
+    ensureDockOpen,
+    toggleDock
   };
 
 })();

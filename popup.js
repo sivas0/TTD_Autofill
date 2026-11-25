@@ -201,7 +201,10 @@ function sendMessageWithTimeout(tabId, message, timeoutMs = 4000) {
     });
 }
 
-async function ensureContentScript(tabId) {
+async function ensureContentScript(tabId, tabUrl = "") {
+    if (tabUrl.startsWith("chrome-extension://")) {
+        return { ok: true, data: { status: "PONG" } };
+    }
     // 1. Try ping
     try {
         const resp = await sendMessageWithTimeout(tabId, { type: "TTD_PING" }, 600);
@@ -1384,7 +1387,7 @@ async function executeAutofill() {
     }
 
     // Ensure content script is running
-    const conn = await ensureContentScript(tab.id);
+    const conn = await ensureContentScript(tab.id, tab.url || "");
     if (!conn.ok) {
         setStatus("Could not establish communication with TTD tab. Please refresh the TTD page and retry.", "err");
         $("retryBtn").style.display = "inline-block";
@@ -1396,29 +1399,56 @@ async function executeAutofill() {
 
     try {
         let resp = null;
+        const isLocalExt = (tab.url || "").startsWith("chrome-extension://");
 
-        // PRIMARY STRATEGY: Direct Main World Execution via chrome.scripting.executeScript
-        // Directly invokes React Fiber state updaters (ti, tt, te, ts)
-        try {
-            const execResults = await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                world: "MAIN",
-                func: fillTtdFormInMainWorld,
-                args: [rows]
+        if (isLocalExt) {
+            // STRATEGY FOR LOCAL SIMULATOR TAB: Use direct storage bus with promise listener
+            const resultPromise = new Promise((resolve) => {
+                const listener = (changes, area) => {
+                    if (area === "local" && changes.ttd_last_result?.newValue) {
+                        chrome.storage.onChanged.removeListener(listener);
+                        resolve(changes.ttd_last_result.newValue);
+                    }
+                };
+                chrome.storage.onChanged.addListener(listener);
+                setTimeout(() => {
+                    chrome.storage.onChanged.removeListener(listener);
+                    resolve(null);
+                }, 4000);
             });
-            if (execResults?.[0]?.result) {
-                resp = execResults[0].result;
-            }
-        } catch (scriptErr) {
-            console.warn("Main world executeScript notice:", scriptErr);
-        }
 
-        // FALLBACK STRATEGY: If direct main world execution was not available, use content script
-        if (!resp || !resp.diagnostics) {
-            resp = await sendMessageWithTimeout(tab.id, {
-                type: "TTD_FILL_V3",
-                profiles: rows
-            }, 12000);
+            await chrome.storage.local.set({
+                ttd_action: { type: "TTD_FILL_V3", profiles: rows, ts: Date.now() }
+            });
+
+            resp = await resultPromise;
+        } else {
+            // PRIMARY STRATEGY FOR LIVE WEB: Direct Main World Execution via chrome.scripting.executeScript
+            // Directly invokes React Fiber state updaters (ti, tt, te, ts)
+            try {
+                const execResults = await Promise.race([
+                    chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        world: "MAIN",
+                        func: fillTtdFormInMainWorld,
+                        args: [rows]
+                    }),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error("executeScript timeout")), 4000))
+                ]);
+                if (execResults?.[0]?.result) {
+                    resp = execResults[0].result;
+                }
+            } catch (scriptErr) {
+                console.warn("Main world executeScript notice:", scriptErr);
+            }
+
+            // FALLBACK STRATEGY: If direct main world execution was not available, use content script
+            if (!resp || !resp.diagnostics) {
+                resp = await sendMessageWithTimeout(tab.id, {
+                    type: "TTD_FILL_V3",
+                    profiles: rows
+                }, 6000);
+            }
         }
 
         if (resp?.diagnostics) {
@@ -1470,7 +1500,16 @@ async function openRapidDockOnPage() {
         return;
     }
 
-    await ensureContentScript(tab.id);
+    if (tab.url?.startsWith("chrome-extension://")) {
+        await chrome.storage.local.set({
+            ttd_action: { type: "TTD_TOGGLE_DOCK", profiles: targetRows, ts: Date.now() }
+        });
+        setStatus("📋 Rapid Paste Dock is now open on the page! Click any field or press Ctrl+V.", "connected");
+        chrome.tabs.update(tab.id, { active: true });
+        return;
+    }
+
+    await ensureContentScript(tab.id, tab.url || "");
     chrome.tabs.sendMessage(tab.id, {
         type: "TTD_TOGGLE_DOCK",
         profiles: targetRows
