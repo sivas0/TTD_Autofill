@@ -1,17 +1,54 @@
 {
   "manifest_version": 3,
   "name": "TTD Pilgrim Autofill Local",
-  "version": "3.3.0",
-  "description": "Save pilgrim profiles locally and autofill the TTD pilgrim details form.",
+  "version": "3.4.0",
+  "description": "3-in-1 TTD Assistant: 1-Click Autofill, Rapid Paste Assistant, and Type Assist. 100% local, never auto-submits.",
   "permissions": [
     "storage",
     "activeTab",
     "tabs",
-    "scripting"
+    "scripting",
+    "clipboardWrite",
+    "contextMenus"
   ],
   "host_permissions": [
     "https://ttdevasthanams.ap.gov.in/*",
     "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "TTD Pilgrim Autofill & Assistant",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "autofill-action": {
+      "suggested_key": {
+        "default": "Alt+A",
+        "mac": "Command+Shift+A"
+      },
+      "description": "Run 1-Click Autofill on active TTD page"
+    },
+    "toggle-dock": {
+      "suggested_key": {
+        "default": "Alt+D",
+        "mac": "Command+Shift+D"
+      },
+      "description": "Toggle in-page TTD Rapid Paste Dock"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://ttdevasthanams.ap.gov.in/*",
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
   ],
   "web_accessible_resources": [
     {
@@ -21,21 +58,6 @@
       "matches": [
         "<all_urls>"
       ]
-    }
-  ],
-  "action": {
-    "default_title": "TTD Pilgrim Autofill",
-    "default_popup": "popup.html"
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://ttdevasthanams.ap.gov.in/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_idle"
     }
   ]
 }

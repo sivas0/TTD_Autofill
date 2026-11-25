@@ -150,10 +150,11 @@ function setStatus(text, type = "normal") {
 }
 
 function checkTtdUrl(urlStr) {
-    if (!urlStr) return { isTtd: false, isPilgrim: false, isLocalTest: false, path: "" };
+    if (!urlStr || urlStr.includes("popup.html")) return { isTtd: false, isPilgrim: false, isLocalTest: false, path: "" };
     try {
         const u = new URL(urlStr);
-        const isLocalTest = u.pathname.includes("test_page") || u.hostname === "localhost" || u.protocol === "file:" || u.protocol === "chrome-extension:";
+        if (u.pathname.includes("popup.html")) return { isTtd: false, isPilgrim: false, isLocalTest: false, path: "" };
+        const isLocalTest = u.pathname.includes("test_page") || u.hostname === "localhost" || (u.protocol === "chrome-extension:" && u.pathname.includes("test_page"));
         const isTtd = u.hostname === "ttdevasthanams.ap.gov.in" || u.hostname.endsWith(".ttdevasthanams.ap.gov.in") || isLocalTest;
         const full = (u.pathname + u.search + u.hash).toLowerCase();
         // Supports all TTD booking types: Special Entry Darshan, Arjitha Seva, Virtual Seva, Angapradakshinam, Srivani, Dip, etc.
@@ -226,23 +227,22 @@ async function ensureContentScript(tabId) {
 
 async function getTtdTab() {
     try {
-        // 1. Active tab in current window
+        const allTabs = await chrome.tabs.query({});
+        const validTabs = allTabs.filter(t => {
+            const url = t.url || t.pendingUrl || "";
+            if (url.includes("popup.html")) return false;
+            return checkTtdUrl(url).isTtd;
+        });
+
+        if (!validTabs.length) return null;
+
+        // 1. Prefer test_page or live TTD tab in current window
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (activeTab && checkTtdUrl(activeTab.url || activeTab.pendingUrl).isTtd) {
-            return activeTab;
-        }
+        const currentWinTab = validTabs.find(t => t.windowId === activeTab?.windowId);
+        if (currentWinTab) return currentWinTab;
 
-        // 2. Active tab across all windows (useful when extension is in a standalone window)
-        const allActive = await chrome.tabs.query({ active: true });
-        const ttdActive = allActive.find(t => checkTtdUrl(t.url || t.pendingUrl).isTtd);
-        if (ttdActive) return ttdActive;
-
-        // 3. Any tab on TTD website
-        const allTtd = await chrome.tabs.query({ url: "https://ttdevasthanams.ap.gov.in/*" });
-        if (allTtd && allTtd.length > 0) {
-            return allTtd[0];
-        }
-        return activeTab || null;
+        // 2. Otherwise return first matching tab
+        return validTabs[0];
     } catch {
         return null;
     }
@@ -301,7 +301,7 @@ function showDiagnostics(diag) {
     }
 
     let text = `Tab URL Match: ${diag.urlMatch ? "Yes" : "No"}\n`;
-    text += `Engine: Connected (v3.3.0)\n`;
+    text += `Engine: Connected (v3.4.0 Multi-Mode)\n`;
     text += `Pilgrim Rows on Page: ${diag.rowsDetected ?? "?"}\n`;
     text += `Pilgrim Rows Requested: ${diag.rowsRequested ?? "?"}\n`;
     text += `Fields Verified: ${diag.fieldsVerified ?? 0}\n`;
@@ -1429,10 +1429,24 @@ async function executeAutofill() {
             setStatus(resp.message || "Autofill verified! Review all fields before proceeding.", "connected");
             $("retryBtn").style.display = "none";
             $("copyFallbackBtn").style.display = "inline-block";
+            const warnCard = $("fallbackNoticeCard");
+            if (warnCard) warnCard.style.display = "none";
         } else {
             setStatus(resp?.message || "Autofill attempted. Some fields could not be verified; review below.", "warn");
             $("retryBtn").style.display = "inline-block";
             $("copyFallbackBtn").style.display = "inline-block";
+
+            // Show Fallback Notice Card suggesting Rapid Paste Mode
+            const warnCard = $("fallbackNoticeCard");
+            const warnText = $("fallbackNoticeText");
+            if (warnCard && warnText) {
+                warnCard.style.display = "block";
+                const errList = resp?.diagnostics?.unfilledErrors?.length 
+                    ? resp.diagnostics.unfilledErrors.map(e => `• ${e}`).join("<br>")
+                    : "• Aadhaar or dropdown fields were not retained by TTD's React state.";
+                warnText.innerHTML = `<b>Fields needing check:</b><br>${errList}<br><br>` +
+                    `💡 <b>Tip:</b> Click <b>Open Rapid Paste Dock</b> below to paste directly on the TTD page using Ctrl+V (works 100% reliably).`;
+            }
         }
     } catch (err) {
         setStatus("Autofill communication error: " + err.message + "\nTry clicking Retry or use Copy details.", "err");
@@ -1441,8 +1455,118 @@ async function executeAutofill() {
     }
 }
 
+// -------------------------------------------------------------
+// MODULE 2: RAPID PASTE DOCK TRIGGER
+// -------------------------------------------------------------
+async function openRapidDockOnPage() {
+    const rows = [...$("profileChoices").querySelectorAll("select[data-row]")]
+        .map(s => profiles.find(p => p.id === s.value))
+        .filter(Boolean);
+    const targetRows = rows.length ? rows : profiles.slice(0, parseInt($("count")?.value || "1", 10));
+
+    const tab = await getTtdTab();
+    if (!tab) {
+        setStatus("No active TTD tab detected. Open ttdevasthanams.ap.gov.in or click '🧪 Test Form'.", "warn");
+        return;
+    }
+
+    await ensureContentScript(tab.id);
+    chrome.tabs.sendMessage(tab.id, {
+        type: "TTD_TOGGLE_DOCK",
+        profiles: targetRows
+    }, (res) => {
+        if (chrome.runtime.lastError) {
+            setStatus("Could not open in-page dock. Please refresh the page and try again.", "err");
+        } else {
+            setStatus("📋 Rapid Paste Dock is now open on the TTD page! Click any field or press Ctrl+V.", "connected");
+            chrome.tabs.update(tab.id, { active: true });
+        }
+    });
+}
+
+// -------------------------------------------------------------
+// MODULE 3: TYPE ASSIST VIEW (4-Digit Grouped Aadhaar)
+// -------------------------------------------------------------
+function toggleTypeAssistCard() {
+    const card = $("typeAssistCard");
+    if (!card) return;
+
+    if (card.style.display === "block") {
+        card.style.display = "none";
+        return;
+    }
+
+    const rows = [...$("profileChoices").querySelectorAll("select[data-row]")]
+        .map(s => profiles.find(p => p.id === s.value))
+        .filter(Boolean);
+    const targetRows = rows.length ? rows : profiles.slice(0, parseInt($("count")?.value || "1", 10));
+
+    const list = $("typeAssistList");
+    if (!list) return;
+
+    let html = "";
+    targetRows.forEach((p, idx) => {
+        const isAadhaar = norm(p.defaultId || "Aadhaar Card").includes("aadha");
+        const raw = String(p.idNumber || "").replace(/\D/g, "");
+        const g1 = raw.slice(0, 4) || "XXXX";
+        const g2 = raw.slice(4, 8) || "XXXX";
+        const g3 = raw.slice(8, 12) || "XXXX";
+
+        html += `
+            <div style="background:#ffffff;border:1px solid #fed7aa;border-radius:8px;padding:8px 10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <span style="font-weight:700;font-size:12px;color:#1e293b;">P${idx + 1}: ${p.name || "Pilgrim " + (idx + 1)} (${p.age || "?"}y, ${p.gender || "Male"})</span>
+                    <span style="font-size:10.5px;color:#64748b;">${p.defaultId || "Aadhaar Card"}</span>
+                </div>
+        `;
+
+        if (isAadhaar) {
+            html += `
+                <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
+                    <span class="aadhaar-chip">${g1}</span>
+                    <span class="aadhaar-chip">${g2}</span>
+                    <span class="aadhaar-chip">${g3}</span>
+                    <button type="button" class="secondary" style="height:26px;font-size:10px;padding:0 8px;margin-left:auto;" data-copy-text="${raw}">
+                        Copy 12-Digits
+                    </button>
+                </div>
+            `;
+        } else {
+            html += `
+                <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="aadhaar-chip" style="font-family:inherit;">${p.idNumber || "No ID"}</span>
+                    <button type="button" class="secondary" style="height:26px;font-size:10px;padding:0 8px;margin-left:auto;" data-copy-text="${p.idNumber || ""}">
+                        Copy
+                    </button>
+                </div>
+            `;
+        }
+
+        html += `</div>`;
+    });
+
+    list.innerHTML = html;
+
+    list.querySelectorAll("[data-copy-text]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const txt = btn.getAttribute("data-copy-text");
+            if (txt) {
+                navigator.clipboard.writeText(txt).then(() => {
+                    btn.textContent = "✓ Copied!";
+                    setTimeout(() => { btn.textContent = "Copy 12-Digits"; }, 1500);
+                });
+            }
+        });
+    });
+
+    card.style.display = "block";
+}
+
 $("fill").addEventListener("click", executeAutofill);
 $("retryBtn").addEventListener("click", executeAutofill);
+$("openDockBtn")?.addEventListener("click", openRapidDockOnPage);
+$("launchDockFromWarnBtn")?.addEventListener("click", openRapidDockOnPage);
+$("typeAssistBtn")?.addEventListener("click", toggleTypeAssistCard);
 $("copyFallbackBtn").addEventListener("click", () => {
     const rows = [...$("profileChoices").querySelectorAll("select[data-row]")]
         .map(s => profiles.find(p => p.id === s.value))

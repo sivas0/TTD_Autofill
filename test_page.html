@@ -183,6 +183,7 @@
     <div class="toggle-bar">
       <button type="button" class="btn active" id="btnArjitha">Arjitha Seva / Mobile Grid Mode</button>
       <button type="button" class="btn" id="btnClassic">Classic SED Mode</button>
+      <button type="button" class="btn" id="btnTogglePasteBlock" style="border-color:#f59e0b;color:#b45309;" title="Toggle paste blocking to test Mode 3: Type Assist">🔒 Simulate Paste Blocking (Off)</button>
       <button type="button" class="btn" id="btnClear" style="margin-left:auto;">Clear All Inputs</button>
     </div>
 
@@ -329,7 +330,33 @@
       document.querySelectorAll("input[name='name']").forEach(el => el.name = "fname");
       document.querySelectorAll("input[name='idNumber']").forEach(el => el.name = "idProofNumber");
     });
+
+    let pasteBlocked = false;
+    const blockHandler = (e) => {
+      if (pasteBlocked) {
+        e.preventDefault();
+        alert("⚠️ Paste blocked on this field! (Simulating TTD Srivani anti-paste restriction). Use Mode 3: Type Assist.");
+      }
+    };
+    document.querySelectorAll("input").forEach(el => el.addEventListener("paste", blockHandler));
+
+    document.getElementById("btnTogglePasteBlock").addEventListener("click", function() {
+      pasteBlocked = !pasteBlocked;
+      if (pasteBlocked) {
+        this.textContent = "🔒 Paste Blocking: ACTIVE (Ctrl+V blocked)";
+        this.style.background = "#fef3c7";
+        this.style.borderColor = "#d97706";
+        this.style.color = "#92400e";
+      } else {
+        this.textContent = "🔒 Simulate Paste Blocking (Off)";
+        this.style.background = "#fff";
+        this.style.borderColor = "#f59e0b";
+        this.style.color = "#b45309";
+      }
+    });
   </script>
+  <!-- Content script integration for offline practice testing -->
+  <script src="content.js"></script>
 </body>
 
 </html>
