@@ -54,6 +54,7 @@
     {
       "resources": [
         "test_page.html",
+        "test_page.js",
         "main_world_fill.js"
       ],
       "matches": [

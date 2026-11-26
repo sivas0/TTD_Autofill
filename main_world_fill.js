@@ -379,6 +379,8 @@ window.__ttdFillMainWorld = async function fillTtdFormInMainWorld(profiles) {
             const words = txt.split(/[\s,()*-]+/);
             for (const kw of keywords) {
                 if (kw === "address" && txt.includes("email")) continue;
+                if ((kw === "pincode" || kw === "pin code" || kw === "postal code") && txt.includes("address")) continue;
+                if (kw === "state" && txt.includes("postal")) continue;
                 if (kw === "id" && (txt.includes("email") || txt.includes("valid"))) continue;
                 if (kw === "name" && (txt.includes("father") || txt.includes("user") || txt.includes("gothram") || txt.includes("city"))) continue;
                 if (txt === kw) return 3;

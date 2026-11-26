@@ -568,14 +568,14 @@
     const firstWith = key => profiles.find(p => p && String(p[key] || "").trim())?.[key] || "";
     if (profiles.length > 0) {
       const generalFieldConfigs = [
-        { key: "email", val: firstWith("email"), descTerms: ["email", "emailid"] },
-        { key: "mobile", val: firstWith("mobile"), descTerms: ["mobile", "phone", "contact"] },
-        { key: "gothram", val: firstWith("gothram"), descTerms: ["gothram", "gotram", "gotra", "gothra"] },
-        { key: "address", val: firstWith("address"), descTerms: ["address", "street"] },
-        { key: "city", val: firstWith("city"), descTerms: ["city", "town"] },
-        { key: "state", val: firstWith("state"), descTerms: ["state", "province"] },
-        { key: "country", val: firstWith("country") || "India", descTerms: ["country"] },
-        { key: "pincode", val: firstWith("pincode"), descTerms: ["pincode", "pin code", "postal"] }
+        { key: "email", val: firstWith("email"), descTerms: ["email", "emailid"], excludeTerms: [] },
+        { key: "mobile", val: firstWith("mobile"), descTerms: ["mobile", "phone", "contact"], excludeTerms: [] },
+        { key: "gothram", val: firstWith("gothram"), descTerms: ["gothram", "gotram", "gotra", "gothra"], excludeTerms: [] },
+        { key: "address", val: firstWith("address"), descTerms: ["address", "street"], excludeTerms: ["email"] },
+        { key: "city", val: firstWith("city"), descTerms: ["city", "town"], excludeTerms: [] },
+        { key: "state", val: firstWith("state"), descTerms: ["state", "province"], excludeTerms: ["postal"] },
+        { key: "country", val: firstWith("country") || "India", descTerms: ["country"], excludeTerms: [] },
+        { key: "pincode", val: firstWith("pincode"), descTerms: ["pincode", "pin code", "postal code", "pinCode"], excludeTerms: ["address"] }
       ];
 
       for (const cfg of generalFieldConfigs) {
@@ -584,13 +584,23 @@
           continue;
         }
 
-        const matchEl = allInputs.find(el => {
-          const n = (el.name || "").toLowerCase();
-          const id = (el.id || "").toLowerCase();
-          if (cfg.descTerms.some(t => n === t || id === t || n.includes(t) || id.includes(t))) return true;
-          const d = getControlDescriptor(el);
-          return cfg.descTerms.some(term => d.includes(term));
-        });
+        // Priority 1: Exact name/id match; Priority 2: Partial name/id; Priority 3: Descriptor with exclusions
+        const matchEl =
+          allInputs.find(el => {
+            const n = (el.name || "").toLowerCase();
+            const id = (el.id || "").toLowerCase();
+            return cfg.descTerms.some(t => n === t.toLowerCase() || id === t.toLowerCase());
+          }) ||
+          allInputs.find(el => {
+            const n = (el.name || "").toLowerCase();
+            const id = (el.id || "").toLowerCase();
+            return cfg.descTerms.some(t => n.includes(t.toLowerCase()) || id.includes(t.toLowerCase()));
+          }) ||
+          allInputs.find(el => {
+            const d = getControlDescriptor(el);
+            if (cfg.excludeTerms.some(ex => d.includes(ex))) return false;
+            return cfg.descTerms.some(term => d.includes(term.toLowerCase()));
+          });
 
         if (matchEl) {
           if (matchEl.tagName === "SELECT" || matchEl.tagName === "MAT-SELECT") {
@@ -743,17 +753,17 @@
     if (!target || target.closest("#ttd-floating-dock-container")) return;
     if (target.tagName !== "INPUT" && target.tagName !== "TEXTAREA") return;
 
-    const currentItem = rapidQueue[rapidIndex];
-    if (currentItem) {
-      currentItem.completed = true;
-      showToast(`✓ Pasted ${currentItem.label}! Staging next field...`, 1600);
-      renderDockContent();
-
-      // Advance during current user paste task with immediate backup copy
-      setTimeout(() => {
+    // Wait briefly so target-level anti-paste handlers (e.preventDefault()) complete first
+    setTimeout(() => {
+      if (e.defaultPrevented) return;
+      if (!rapidPasteActive || rapidIndex >= rapidQueue.length) return;
+      const currentItem = rapidQueue[rapidIndex];
+      if (currentItem) {
+        currentItem.completed = true;
+        showToast(`✓ Pasted ${currentItem.label}! Staging next field...`, 1600);
         advanceRapidQueue();
-      }, 60);
-    }
+      }
+    }, 30);
   }, true);
 
   // Floating Toast Notification
