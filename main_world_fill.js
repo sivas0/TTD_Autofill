@@ -22,7 +22,9 @@ window.__ttdFillMainWorld = async function fillTtdFormInMainWorld(profiles) {
                 : [item.title, item.label, item.name, item.value, item.id, item.text, item.desc].filter(Boolean).join(" ")
         );
         if (!text) return false;
-        if (text === target) return true;
+        const targetCompact = target.replace(/\s+/g, "");
+        const textCompact = text.replace(/\s+/g, "");
+        if (text === target || (targetCompact && textCompact === targetCompact)) return true;
 
         if (target === "male" || target === "m") {
             const words = text.split(/[\s_-]+/);
@@ -445,25 +447,37 @@ window.__ttdFillMainWorld = async function fillTtdFormInMainWorld(profiles) {
     const rowSummaries = [];
     const unfilledErrors = [];
 
-    const fnames = Array.from(document.querySelectorAll(
+    const preferVisible = list => {
+        const vis = list.filter(isVisible);
+        return vis.length ? vis : list;
+    };
+
+    const isSingleRowContainer = c => {
+        if (!c || c.closest("#ttd-floating-dock-container")) return false;
+        const nameCount = Array.from(c.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']")).filter(isVisible).length;
+        const ageCount = Array.from(c.querySelectorAll("input[name='age'], input[id='age']")).filter(isVisible).length;
+        return nameCount <= 1 && ageCount <= 1;
+    };
+
+    const fnames = preferVisible(Array.from(document.querySelectorAll(
         "input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[name='gruhasthaName'], input[id='name'], input[id='fname'], input[placeholder*='name as per' i], input[placeholder*='full name' i]"
     )).filter(el => {
-        if (el.closest("#ttd-floating-dock-container")) return false;
+        if (el.closest("#ttd-floating-dock-container") || el.readOnly) return false;
         const n = (el.name || "").toLowerCase();
         const id = (el.id || "").toLowerCase();
         const ph = (el.placeholder || "").toLowerCase();
-        if (n.includes("user") || n.includes("city") || n.includes("gothram") || id.includes("gothram") || n.includes("state") || ph.includes("email") || ph.includes("user")) return false;
+        if (["user", "city", "gothram", "gotram", "state", "country", "pincode", "address", "email", "mobile", "phone"].some(k => n.includes(k) || id.includes(k) || ph.includes(k))) return false;
         return true;
-    });
+    }));
 
-    const ages = Array.from(document.querySelectorAll(
+    const ages = preferVisible(Array.from(document.querySelectorAll(
         "input[name='age'], input[id='age'], input[placeholder*='age' i]"
     )).filter(el => {
         if (el.closest("#ttd-floating-dock-container")) return false;
         const n = (el.name || "").toLowerCase();
         const id = (el.id || "").toLowerCase();
         return !n.includes("page") && !id.includes("page");
-    });
+    }));
 
     const detectedRows = Math.max(fnames.length, ages.length, 1);
     const rowsCount = Math.min(6, profiles.length);
@@ -480,21 +494,22 @@ window.__ttdFillMainWorld = async function fillTtdFormInMainWorld(profiles) {
     const candidateContainers = Array.from(document.querySelectorAll(
         ".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='pilgrimContainer'], [class*='sevakContainer'], [class*='gruhastha' i], [id*='gruhastha' i], .jYni7G_grid-container > div, [class*='grid-container'] > div, tr.pilgrim-row, .card, [class*='card'], section"
     )).filter(c => {
-        if (c.closest("#ttd-floating-dock-container")) return false;
+        if (!isSingleRowContainer(c)) return false;
         if (!c.querySelector("input, select, [role='combobox']")) return false;
         return !isGeneralContainer(c);
     });
     const rowContainers = candidateContainers.filter(c => !candidateContainers.some(other => other !== c && c.contains(other)));
 
-    const genders = Array.from(document.querySelectorAll("select[name='gender'], input[name='gender'], input[id='gender']"));
-    const proofTypes = Array.from(document.querySelectorAll("select[name='photoIdType'], select[name='idProofType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType'], input[id='photoIdType']"));
-    const idNumbers = Array.from(document.querySelectorAll("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']"));
+    const genders = preferVisible(Array.from(document.querySelectorAll("select[name='gender'], input[name='gender'], input[id='gender']")).filter(el => !el.closest("#ttd-floating-dock-container")));
+    const proofTypes = preferVisible(Array.from(document.querySelectorAll("select[name='photoIdType'], select[name='idProofType'], input[name='photoIdType'], input[name='idProofType'], input[name='idType'], input[id='photoIdType']")).filter(el => !el.closest("#ttd-floating-dock-container")));
+    const idNumbers = preferVisible(Array.from(document.querySelectorAll("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']")).filter(el => !el.closest("#ttd-floating-dock-container")));
 
     // PASS 1: Initialize row summaries
     for (let i = 0; i < rowsCount; i++) {
         const p = profiles[i];
         const rowNum = i + 1;
-        const container = (fnames[i] ? fnames[i].closest(".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='gruhastha' i], [class*='pilgrim' i], [class*='grid-container'] > div, .card, tr, section") : null) || rowContainers[i] || null;
+        const candidateClosest = fnames[i] ? fnames[i].closest(".ptWmAW_mobileContainer, [class*='mobileContainer'], [class*='gruhastha' i], [class*='pilgrim' i], [class*='grid-container'] > div, .card, tr, section") : null;
+        const container = (isSingleRowContainer(candidateClosest) ? candidateClosest : null) || rowContainers[i] || null;
 
         const summary = {
             row: rowNum,
@@ -845,6 +860,37 @@ window.__ttdFillMainWorld = async function fillTtdFormInMainWorld(profiles) {
                 }
             } else {
                 generalFields[cfg.key] = { verified: false, reason: "Field not rendered on page" };
+            }
+        }
+    }
+
+    // PASS 4.5: Post-fill settle & self-heal retry for React re-renders (e.g. Row 1 Name)
+    await wait(80);
+    const getVisibleFnames = () => preferVisible(Array.from(document.querySelectorAll(
+        "input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[name='gruhasthaName'], input[id='name'], input[id='fname'], input[placeholder*='name as per' i], input[placeholder*='full name' i]"
+    )).filter(el => !el.closest("#ttd-floating-dock-container") && !el.readOnly && !["user", "city", "gothram", "gotram", "state", "country", "pincode", "address", "email", "mobile", "phone"].some(k => (el.name || "").toLowerCase().includes(k) || (el.id || "").toLowerCase().includes(k))));
+
+    for (let i = 0; i < Math.min(detectedRows, rowsCount); i++) {
+        const p = profiles[i];
+        const summary = rowSummaries[i];
+        if (!summary || summary.skipped) continue;
+
+        if (p.name) {
+            let fnEl = (summary.fnameInput && summary.fnameInput.isConnected) ? summary.fnameInput : getVisibleFnames()[i];
+            const currentName = (fnEl?.value || "").trim();
+            if (fnEl && norm(currentName) !== norm(p.name)) {
+                for (let retry = 0; retry < 2; retry++) {
+                    updateReactInput(fnEl, p.name);
+                    await wait(35);
+                    if (norm(fnEl.value || "") === norm(p.name)) break;
+                    fnEl = getVisibleFnames()[i] || fnEl;
+                }
+                summary.fields.name = norm(fnEl.value || "") === norm(p.name);
+                if (summary.fields.name) {
+                    summary.errors = summary.errors.filter(e => !e.startsWith("Name"));
+                } else if (!summary.errors.some(e => e.startsWith("Name"))) {
+                    summary.errors.push("Name did not persist");
+                }
             }
         }
     }

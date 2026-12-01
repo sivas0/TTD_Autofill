@@ -83,8 +83,16 @@
   }
 
   function detectPilgrimRows() {
+    const isSingleRow = c => {
+      if (!c || c.closest("#ttd-floating-dock-container")) return false;
+      const ageCnt = Array.from(c.querySelectorAll("input[name='age'], input[id='age']")).filter(visible).length;
+      const nameCnt = Array.from(c.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']")).filter(visible).length;
+      return ageCnt <= 1 && nameCnt <= 1;
+    };
+
     // Priority 1: Direct TTD React inputs: name="name" or name="fname"
-    const fnames = Array.from(document.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']")).filter(visible);
+    const fnames = Array.from(document.querySelectorAll("input[name='name'], input[name='fname'], input[name='fName'], input[name='pilgrimName'], input[id='name'], input[id='fname']"))
+      .filter(el => visible(el) && !el.closest("#ttd-floating-dock-container") && !el.readOnly);
     if (fnames.length > 0) {
       const ages = Array.from(document.querySelectorAll("input[name='age'], input[id='age']")).filter(visible);
       const genders = Array.from(document.querySelectorAll("input[name='gender'], select[name='gender'], input[id='gender'], select[id='gender'], [role='combobox'][aria-label*='gender' i]")).filter(visible);
@@ -92,8 +100,9 @@
       const idNumbers = Array.from(document.querySelectorAll("input[name='idNumber'], input[name='idProofNumber'], input[name='photoIdNumber'], input[name='proofId'], input[id='idNumber'], input[id='idProofNumber']")).filter(visible);
 
       return fnames.map((fnameInput, index) => {
-        const rowContainer = fnameInput.closest("tr, [class*='card'], .card, [class*='row'], .row, form, section") ||
-          fnameInput.parentElement?.parentElement ||
+        const candidateClosest = fnameInput.closest("tr, [class*='card'], .card, [class*='row'], .row, form, section");
+        const rowContainer = (isSingleRow(candidateClosest) ? candidateClosest : null) ||
+          (isSingleRow(fnameInput.parentElement?.parentElement) ? fnameInput.parentElement.parentElement : null) ||
           document;
         return {
           rowNumber: index + 1,
@@ -288,7 +297,9 @@
     const targetNorm = norm(wanted);
     const options = Array.from(selectEl.options);
 
-    let match = options.find(o => norm(o.text) === targetNorm || norm(o.value) === targetNorm) ||
+    const targetCompact = targetNorm.replace(/\s+/g, "");
+    let match = options.find(o => norm(o.text) === targetNorm || norm(o.value) === targetNorm ||
+      norm(o.text).replace(/\s+/g, "") === targetCompact || norm(o.value).replace(/\s+/g, "") === targetCompact) ||
       options.find(o => norm(o.text).includes(targetNorm) || norm(o.value).includes(targetNorm));
 
     if (!match && (targetNorm.includes("aadhaar") || targetNorm.includes("aadhar"))) {
@@ -691,17 +702,20 @@
     }
   }
 
+  let generalCopyItems = [];
+
   function initRapidQueue(profiles) {
     rapidQueue = [];
+    generalCopyItems = [];
     rapidIndex = 0;
 
+    // Sequential Cmd+V / Ctrl+V queue: ONLY Name and Aadhaar (Age is displayed inline for manual typing)
     (profiles || []).forEach((p, pIdx) => {
       const pNum = pIdx + 1;
       if (p.name) rapidQueue.push({ id: `p${pNum}_name`, label: `P${pNum} Name`, value: p.name, pilgrim: pNum, field: "name" });
-      if (p.age) rapidQueue.push({ id: `p${pNum}_age`, label: `P${pNum} Age`, value: String(p.age), pilgrim: pNum, field: "age" });
       if (p.idNumber) {
         const cleanId = (p.defaultId || "Aadhaar Card").includes("Aadhaar") ? p.idNumber.replace(/\D/g, "") : p.idNumber.trim();
-        rapidQueue.push({ id: `p${pNum}_id`, label: `P${pNum} ID No`, value: cleanId, pilgrim: pNum, field: "idNumber" });
+        rapidQueue.push({ id: `p${pNum}_id`, label: `P${pNum} Aadhaar`, value: cleanId, pilgrim: pNum, field: "idNumber" });
       }
     });
 
@@ -713,12 +727,12 @@
     const state = firstWith("state");
     const pincode = firstWith("pincode");
 
-    if (email) rapidQueue.push({ id: "gen_email", label: "Email", value: email, pilgrim: 0, field: "email" });
-    if (gothram) rapidQueue.push({ id: "gen_gothram", label: "Gothram", value: gothram, pilgrim: 0, field: "gothram" });
-    if (address) rapidQueue.push({ id: "gen_address", label: "Address", value: address, pilgrim: 0, field: "address" });
-    if (city) rapidQueue.push({ id: "gen_city", label: "City", value: city, pilgrim: 0, field: "city" });
-    if (state) rapidQueue.push({ id: "gen_state", label: "State", value: state, pilgrim: 0, field: "state" });
-    if (pincode) rapidQueue.push({ id: "gen_pincode", label: "Pincode", value: pincode, pilgrim: 0, field: "pincode" });
+    if (email) generalCopyItems.push({ id: "gen_email", label: "Email", value: email });
+    if (gothram) generalCopyItems.push({ id: "gen_gothram", label: "Gothram", value: gothram });
+    if (address) generalCopyItems.push({ id: "gen_address", label: "Address", value: address });
+    if (city) generalCopyItems.push({ id: "gen_city", label: "City", value: city });
+    if (state) generalCopyItems.push({ id: "gen_state", label: "State", value: state });
+    if (pincode) generalCopyItems.push({ id: "gen_pincode", label: "Pincode", value: pincode });
 
     if (rapidQueue.length > 0 && rapidPasteActive) {
       stageClipboardItem(0);
@@ -1082,32 +1096,71 @@
 
     let html = `
       <div class="ttd-mode-banner">
-        <span>📋 Rapid Paste Mode: <b>${rapidPasteActive ? "ON" : "OFF"}</b></span>
+        <span>📋 Rapid Paste: <b>${rapidPasteActive ? "ON" : "OFF"}</b></span>
         <button id="ttd-toggle-rapid-mode" style="background:#fff;border:1px solid #c4b5fd;color:#5b21b6;padding:2px 7px;border-radius:5px;cursor:pointer;font-weight:700;font-size:10px;">
           ${rapidPasteActive ? "Disable" : "Enable"}
         </button>
       </div>
       <div style="font-size:11px;color:#64748b;margin-bottom:8px;">
-        Click any field or press <b>Ctrl+V</b> on TTD fields to paste sequentially.
+        Use <b>Cmd+V / Ctrl+V</b> for Name &amp; Aadhaar. Type <b>Age</b> manually from the yellow badge:
       </div>
       <div class="ttd-chip-list">
     `;
 
-    rapidQueue.forEach((item, idx) => {
-      const isActive = idx === rapidIndex;
-      const isDone = item.completed;
-      const cls = isActive ? "active" : (isDone ? "completed" : "");
+    // Render pilgrims grouped with prominent Age badge + Name & Aadhaar Cmd+V queue chips
+    currentProfiles.forEach((p, pIdx) => {
+      const pNum = pIdx + 1;
+      const ageTxt = p.age ? `${escapeHtml(p.age)}` : "?";
+      const genderShort = p.gender ? escapeHtml(p.gender) : "";
+      const pChips = rapidQueue
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item }) => item.pilgrim === pNum);
+
       html += `
-        <div class="ttd-chip-row ${cls}" data-idx="${idx}">
-          <div>
-            <b>${item.label}</b>: <span style="color:#334155;">${escapeHtml(item.value)}</span>
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="font-size:11.5px;font-weight:700;color:#1e293b;">P${pNum} ${genderShort ? `(${genderShort})` : ""}</span>
+            <span style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:700;" title="Type this age manually into the Age box">
+              Age: ${ageTxt}
+            </span>
           </div>
-          <button class="ttd-chip-btn" data-copy-idx="${idx}">${isDone ? "✓ Copied" : (isActive ? "▶ Ready" : "Copy")}</button>
-        </div>
       `;
+
+      pChips.forEach(({ item, idx }) => {
+        const isActive = idx === rapidIndex;
+        const isDone = item.completed;
+        const cls = isActive ? "active" : (isDone ? "completed" : "");
+        const shortLabel = item.field === "name" ? "Name" : "Aadhaar";
+        html += `
+          <div class="ttd-chip-row ${cls}" data-idx="${idx}" style="background:#fff;">
+            <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px;">
+              <b>${shortLabel}</b>: <span style="color:#334155;">${escapeHtml(item.value)}</span>
+            </div>
+            <button class="ttd-chip-btn" data-copy-idx="${idx}">${isDone ? "✓ Copied" : (isActive ? "▶ Ready" : "Copy")}</button>
+          </div>
+        `;
+      });
+
+      html += `</div>`;
     });
 
     html += `</div>`;
+
+    if (generalCopyItems.length > 0) {
+      html += `
+        <div style="margin-top:8px;padding-top:7px;border-top:1px dashed #cbd5e1;">
+          <div style="font-size:10.5px;font-weight:700;color:#475569;margin-bottom:5px;">General Details (Click to copy)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px;">
+      `;
+      generalCopyItems.forEach((g) => {
+        html += `
+          <button class="ttd-gen-copy-btn" data-copy-val="${escapeHtml(g.value)}" data-copy-lbl="${escapeHtml(g.label)}" style="background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;padding:3px 7px;border-radius:5px;font-size:10px;font-weight:600;cursor:pointer;">
+            📋 ${escapeHtml(g.label)}: ${escapeHtml(g.value)}
+          </button>
+        `;
+      });
+      html += `</div></div>`;
+    }
 
     // MODULE 3 Section: Type Assist & 4-Digit Aadhaar Viewer
     const aadhaarPilgrims = currentProfiles.filter(p => (p.defaultId || "Aadhaar Card").includes("Aadhaar") && p.idNumber);
@@ -1155,6 +1208,17 @@
         e.stopPropagation();
         const idx = parseInt(btn.dataset.copyIdx, 10);
         stageClipboardItem(idx);
+      });
+    });
+
+    content.querySelectorAll(".ttd-gen-copy-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.copyVal;
+        const lbl = btn.dataset.copyLbl;
+        if (val) {
+          copyToClipboardReliable(val);
+          showToast(`📋 Copied ${lbl}: ${val}`, 2000);
+        }
       });
     });
 
